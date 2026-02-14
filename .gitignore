@@ -1,0 +1,12 @@
+node_modules
+artifacts
+cache
+coverage
+.env
+deployments
+typechain-types
+playwright-report
+test-results
+dist
+.DS_Store
+*.log
