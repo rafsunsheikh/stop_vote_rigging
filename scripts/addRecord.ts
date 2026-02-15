@@ -67,11 +67,14 @@ async function main() {
 
   console.log("Payload hash:", dataHash);
   console.log("CID:", cid);
-  console.log("Tx hash:", receipt?.transactionHash);
+  console.log("Tx hash:", receipt?.hash ?? receipt?.transactionHash);
+  console.log("Block number:", receipt?.blockNumber);
   if (event) {
     console.log("Stored record id:", event.args.id.toString());
     console.log("Signer:", event.args.signer);
     console.log("Timestamp:", event.args.createdAt.toString());
+  } else {
+    console.warn("RecordStored event not parsed; check explorer with tx hash above.");
   }
 }
 

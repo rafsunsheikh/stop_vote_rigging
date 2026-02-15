@@ -12,6 +12,7 @@ const {
   ARBITRUM_SEPOLIA_RPC_URL,
   POLYGON_AMOY_RPC_URL,
   PRIVATE_KEY,
+  BASESCAN_API_KEY,
 } = process.env;
 
 const accounts = PRIVATE_KEY ? [PRIVATE_KEY] : [];
@@ -52,6 +53,20 @@ const config: HardhatUserConfig = {
     outDir: "typechain-types",
     target: "ethers-v6",
   },
+  etherscan: {
+    apiKey: process.env.ETHERSCAN_API_KEY || "",
+    customChains: [
+      {
+        network: "base-sepolia",
+        chainId: 84532,
+        urls: {
+          apiURL: "https://api-sepolia.basescan.org/api",
+          browserURL: "https://sepolia.basescan.org"
+        },
+      },
+    ],
+  },
+
   mocha: {
     timeout: 60000,
   },
