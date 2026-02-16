@@ -17,18 +17,68 @@ body {
 }
 
 .page {
-  max-width: 1080px;
+  max-width: 1200px;
   margin: 0 auto;
   padding: 32px 20px 48px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.top-bar {
+  position: relative;
+  padding-top: 10px;
+  padding-bottom: 12px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.nav {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: fit-content;
+}
+
+.brand {
+  font-weight: 700;
+  letter-spacing: 0.4px;
+}
+
+.nav-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.tab {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  padding: 8px 14px;
+  color: #e8ecf5;
+  cursor: pointer;
+}
+
+.tab.active {
+  background: linear-gradient(120deg, #6366f1, #22c55e);
+  border: none;
+  color: #0b1020;
 }
 
 .hero {
   display: flex;
   gap: 20px;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
+  justify-content: center;
+  flex-direction: column;
+  text-align: center;
   margin-bottom: 24px;
+  position: relative;
+  width: 100%;
 }
 
 .eyebrow {
@@ -117,6 +167,19 @@ textarea {
   color: #9ca3af;
 }
 
+.panel-area {
+  display: flex;
+  justify-content: center;
+  margin-top: 8px;
+}
+
+.single {
+  max-width: 720px;
+  width: 100%;
+  margin: 0 auto;
+  margin-top: 16px;
+}
+
 .result {
   margin-top: 12px;
   padding: 12px;
@@ -141,6 +204,29 @@ textarea {
   border: 1px solid rgba(255, 255, 255, 0.05);
   border-radius: 10px;
   font-size: 14px;
+  max-width: 720px;
+  margin-left: auto;
+  margin-right: auto;
+  margin-bottom: 12px;
+}
+.small {
+  font-size: 12px;
+}
+
+.wallet-float {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  z-index: 10;
+  width: 320px;
+}
+
+@media (max-width: 900px) {
+  .wallet-float {
+    position: static;
+    width: 100%;
+    margin-top: 12px;
+  }
 }
 
 @media (max-width: 640px) {
