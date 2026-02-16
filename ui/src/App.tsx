@@ -43,7 +43,9 @@ function App() {
     dataHash: string;
     cid: string;
   } | null>(null);
-  const [tab, setTab] = useState<"add" | "verify">("add");
+  const [tab, setTab] = useState<"upload" | "add" | "verify">("add");
+  const [uploading, setUploading] = useState(false);
+  const [uploadCid, setUploadCid] = useState<string | null>(null);
 
   const reader = useMemo(() => {
     if (!RPC_URL || !CONTRACT_ADDRESS) return null;
@@ -189,6 +191,12 @@ function App() {
           <div className="brand">Stop Vote Rigging</div>
           <div className="nav-actions">
             <button
+              className={`tab ${tab === "upload" ? "active" : ""}`}
+              onClick={() => setTab("upload")}
+            >
+              Upload File
+            </button>
+            <button
               className={`tab ${tab === "add" ? "active" : ""}`}
               onClick={() => setTab("add")}
             >
@@ -227,6 +235,55 @@ function App() {
       </header>
 
       <section className="panel-area">
+        {tab === "upload" && (
+          <div className="card single">
+            <h2>Upload to Pinata</h2>
+            <p className="muted">
+              Upload a file to Pinata/IPFS. We’ll return a CID and pre-fill it on the Add page.
+            </p>
+            <div className="upload-row">
+              <input
+                type="file"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  if (file.size > 20 * 1024 * 1024) {
+                    setStatus("File too large (max 20MB)");
+                    return;
+                  }
+                  setUploading(true);
+                  setStatus("Uploading to Pinata...");
+                  try {
+                    const form = new FormData();
+                    form.append("file", file);
+                    const pinServer = import.meta.env.VITE_PIN_SERVER_URL || "/api/pin";
+                    const res = await fetch(pinServer, { method: "POST", body: form });
+                    if (!res.ok) {
+                      const txt = await res.text();
+                      throw new Error(txt);
+                    }
+                    const data = await res.json();
+                    setUploadCid(data.cid);
+                    setCidInput(data.cid);
+                    setStatus(`Pinned to IPFS. CID: ${data.cid}`);
+                    setTab("add");
+                  } catch (err: any) {
+                    setStatus(err?.message || "Upload failed");
+                  } finally {
+                    setUploading(false);
+                  }
+                }}
+              />
+              {uploading && <p className="muted small">Uploading...</p>}
+              {uploadCid && (
+                <div className="result">
+                  <p><strong>CID:</strong> {uploadCid}</p>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {tab === "add" && (
           <div className="card single">
             <h2>Add Record</h2>

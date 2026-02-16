@@ -161,6 +161,14 @@ textarea {
   transform: translateY(-1px);
 }
 
+.upload-row {
+  margin: 8px 0 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
 .hint,
 .muted {
   font-size: 12px;

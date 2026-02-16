@@ -15,7 +15,8 @@
     "deploy:arbitrum-sepolia": "npx hardhat run scripts/deploy.ts --network arbitrum-sepolia",
     "deploy:polygon-amoy": "npx hardhat run scripts/deploy.ts --network polygon-amoy",
     "record:add": "npx ts-node scripts/addRecord.ts",
-    "record:verify": "npx ts-node scripts/verifyRecord.ts"
+    "record:verify": "npx ts-node scripts/verifyRecord.ts",
+    "pin:serve": "node server/pin.js"
   },
   "keywords": [],
   "author": "",
@@ -34,8 +35,10 @@
     "@typechain/ethers-v6": "^0.5.0",
     "@typechain/hardhat": "^9.0.0",
     "@types/chai": "^4.2.0",
+    "@types/express": "^4.17.25",
     "@types/jest": "^30.0.0",
     "@types/mocha": "^10.0.0",
+    "@types/multer": "^1.4.13",
     "@types/node": "^25.2.3",
     "chai": "^4.4.1",
     "dotenv": "^17.3.1",
@@ -54,5 +57,12 @@
     "ts-node": "^10.9.2",
     "typechain": "^8.3.2",
     "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "cors": "^2.8.6",
+    "express": "^4.22.1",
+    "form-data": "^4.0.5",
+    "multer": "^1.4.5-lts.1",
+    "node-fetch": "^2.7.0"
   }
 }
