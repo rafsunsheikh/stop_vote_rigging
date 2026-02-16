@@ -15,27 +15,6 @@ const RPC_URL =
 const PRIVATE_KEY = process.env.PRIVATE_KEY;
 const CONTRACT_ADDRESS = process.env.CONTRACT_ADDRESS;
 
-function readPayload(): string {
-  const arg = process.argv[2];
-  const data = process.env.RECORD_DATA || arg;
-  if (!data) {
-    throw new Error("Provide RECORD_DATA env or first CLI arg with plaintext to hash.");
-  }
-  // If it is a path to a file, load it; otherwise treat as literal string
-  if (fs.existsSync(data) && fs.statSync(data).isFile()) {
-    return fs.readFileSync(data, "utf8");
-  }
-  return data;
-}
-
-function readCid(): string {
-  const cid = process.env.RECORD_CID || process.argv[3];
-  if (!cid) {
-    throw new Error("Provide RECORD_CID env or second CLI arg (Arweave/IPFS CID).");
-  }
-  return cid;
-}
-
 async function main() {
   if (!RPC_URL) throw new Error("Set RPC URL in env (e.g., BASE_SEPOLIA_RPC_URL).");
   if (!PRIVATE_KEY) throw new Error("Set PRIVATE_KEY in env.");
@@ -43,17 +22,22 @@ async function main() {
 
   const provider = new ethers.JsonRpcProvider(RPC_URL);
   const wallet = new ethers.Wallet(PRIVATE_KEY, provider);
-  const payload = readPayload();
-  const cid = readCid();
+  const rawData = process.env.RECORD_DATA || process.argv[2];
+  const cid = process.env.RECORD_CID || process.argv[3];
+  if (!rawData) throw new Error("Provide RECORD_DATA env or first CLI arg (plaintext or filepath).");
+  if (!cid) throw new Error("Provide RECORD_CID env or second CLI arg (Arweave/IPFS CID).");
+  const dataString =
+    fs.existsSync(rawData) && fs.statSync(rawData).isFile()
+      ? fs.readFileSync(rawData, "utf8")
+      : rawData;
 
-  const dataHash = ethers.keccak256(ethers.toUtf8Bytes(payload));
   const abi = [
-    "function storeRecord(bytes32 hash, string cid) external returns (uint256)",
-    "event RecordStored(uint256 indexed id, bytes32 indexed dataHash, string cid, address indexed signer, uint64 createdAt)",
+    "function storeRecord(string data, string cid) external returns (uint256)",
+    "event RecordStored(uint256 indexed id, string data, string cid, address indexed signer, uint64 createdAt)",
   ];
   const contract = new ethers.Contract(CONTRACT_ADDRESS, abi, wallet);
 
-  const tx = await contract.storeRecord(dataHash, cid);
+  const tx = await contract.storeRecord(dataString, cid);
   const receipt = await tx.wait();
   const event = receipt?.logs
     ?.map((log: any) => {
@@ -65,7 +49,7 @@ async function main() {
     })
     .find(Boolean);
 
-  console.log("Payload hash:", dataHash);
+  console.log("Payload:", dataString);
   console.log("CID:", cid);
   console.log("Tx hash:", receipt?.hash ?? receipt?.transactionHash);
   console.log("Block number:", receipt?.blockNumber);

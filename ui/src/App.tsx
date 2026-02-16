@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { BrowserProvider, Contract, JsonRpcProvider, keccak256, toUtf8Bytes } from "ethers";
+import { BrowserProvider, Contract, JsonRpcProvider } from "ethers";
 import "./App.css";
 
 declare global {
@@ -15,14 +15,13 @@ const RPC_URL =
 const PIN_SERVER = import.meta.env.VITE_PIN_SERVER_URL || "/api/pin";
 
 const ABI = [
-  "function storeRecord(bytes32 hash, string cid) external returns (uint256)",
-  "function recordById(uint256 id) view returns (tuple(bytes32 dataHash,string cid,uint64 createdAt,address signer))",
-  "function getRecord(bytes32 hash) view returns (tuple(bytes32 dataHash,string cid,uint64 createdAt,address signer))",
-  "event RecordStored(uint256 indexed id, bytes32 indexed dataHash, string cid, address indexed signer, uint64 createdAt)",
+  "function storeRecord(string data, string cid) external returns (uint256)",
+  "function recordById(uint256 id) view returns (tuple(string data,string cid,uint64 createdAt,address signer))",
+  "event RecordStored(uint256 indexed id, string data, string cid, address indexed signer, uint64 createdAt)",
 ];
 
 type RecordView = {
-  dataHash: string;
+  data: string;
   cid: string;
   createdAt: number;
   signer: string;
@@ -41,23 +40,40 @@ function App() {
   const [status, setStatus] = useState<string>("Idle");
   const [files, setFiles] = useState<FileRow[]>([]);
   const [search, setSearch] = useState("");
-  const [dataInput, setDataInput] = useState("");
+  // form fields for ballot data
+  const [boothName, setBoothName] = useState("");
+  const [officerName, setOfficerName] = useState("");
+  const [totalVoters, setTotalVoters] = useState("");
+  const [party1Name, setParty1Name] = useState("");
+  const [party1Votes, setParty1Votes] = useState("");
+  const [party2Name, setParty2Name] = useState("");
+  const [party2Votes, setParty2Votes] = useState("");
+  const [party3Name, setParty3Name] = useState("");
+  const [party3Votes, setParty3Votes] = useState("");
+  const [party4Name, setParty4Name] = useState("");
+  const [party4Votes, setParty4Votes] = useState("");
+  const [party5Name, setParty5Name] = useState("");
+  const [party5Votes, setParty5Votes] = useState("");
   const [cidInput, setCidInput] = useState("");
   const [verifyInput, setVerifyInput] = useState("");
-  const [rehashInput, setRehashInput] = useState("");
   const [verified, setVerified] = useState<RecordView | null>(null);
-  const [rehashMatch, setRehashMatch] = useState<boolean | null>(null);
   const [lastTx, setLastTx] = useState<string | null>(null);
-  const [lastRecord, setLastRecord] = useState<{ id: string; dataHash: string; cid: string } | null>(null);
+  const [lastRecord, setLastRecord] = useState<{ id: string; data: string; cid: string } | null>(null);
   const [uploading, setUploading] = useState(false);
-  const [tab, setTab] = useState<"upload" | "add" | "verify">("upload");
+  const [tab, setTab] = useState<"upload" | "add" | "verify" | "view">("upload");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [viewTx, setViewTx] = useState("");
+  const [viewResult, setViewResult] = useState<RecordView | null>(null);
+
+  const rpcProvider = useMemo(() => {
+    if (!RPC_URL) return null;
+    return new JsonRpcProvider(RPC_URL);
+  }, [RPC_URL]);
 
   const reader = useMemo(() => {
-    if (!RPC_URL || !CONTRACT_ADDRESS) return null;
-    const provider = new JsonRpcProvider(RPC_URL);
-    return new Contract(CONTRACT_ADDRESS, ABI, provider);
-  }, []);
+    if (!rpcProvider || !CONTRACT_ADDRESS) return null;
+    return new Contract(CONTRACT_ADDRESS, ABI, rpcProvider);
+  }, [rpcProvider]);
 
   useEffect(() => {
     if (window.ethereum) {
@@ -129,21 +145,41 @@ function App() {
       setStatus("Set CONTRACT_ADDRESS and RPC in .env");
       return;
     }
-    if (!cidInput || !dataInput) {
-      setStatus("Provide both data and CID");
+    if (!cidInput) {
+      setStatus("Provide CID (upload file first or paste CID)");
       return;
     }
     if (!window.ethereum) {
       setStatus("No wallet detected");
       return;
     }
+    // Validate required fields (1-6)
+    if (
+      !boothName.trim() ||
+      !officerName.trim() ||
+      !totalVoters.trim() ||
+      !party1Name.trim() ||
+      !party1Votes.trim() ||
+      !party2Name.trim() ||
+      !party2Votes.trim() ||
+      !party3Name.trim() ||
+      !party3Votes.trim()
+    ) {
+      setStatus("Please fill required fields (1-6).");
+      return;
+    }
+    const payload = buildPayload();
+    if (!payload) {
+      setStatus("Validation failed. Check numeric fields.");
+      return;
+    }
+    const dataString = JSON.stringify(payload);
     setStatus("Sending transaction...");
     try {
-      const hash = keccak256(toUtf8Bytes(dataInput));
       const provider = new BrowserProvider(window.ethereum);
       const signer = await provider.getSigner();
       const contract = new Contract(CONTRACT_ADDRESS, ABI, signer);
-      const tx = await contract.storeRecord(hash, cidInput);
+      const tx = await contract.storeRecord(dataString, cidInput);
       const receipt = await tx.wait();
       let parsed: any = null;
       try {
@@ -161,26 +197,51 @@ function App() {
         /* ignore */
       }
       setLastTx(receipt?.hash ?? tx.hash);
-      if (parsed) {
-        setLastRecord({
-          id: parsed.args.id.toString(),
-          dataHash: parsed.args.dataHash,
-          cid: parsed.args.cid,
-        });
-        setStatus(`Stored! Tx: ${receipt?.hash ?? tx.hash}`);
-      } else {
-        setLastRecord({
-          id: "-",
-          dataHash: hash,
-          cid: cidInput,
-        });
-        setStatus(`Stored (event not decoded). Tx: ${receipt?.hash ?? tx.hash}`);
-      }
+      const storedData = parsed ? (parsed.args.data as string) : dataString;
+      const storedCid = parsed ? (parsed.args.cid as string) : cidInput;
+      setLastRecord({
+        id: parsed ? parsed.args.id.toString() : "-",
+        data: storedData,
+        cid: storedCid,
+      });
+      setStatus(`Stored! Tx: ${receipt?.hash ?? tx.hash}`);
     } catch (err: any) {
       setStatus(err?.message ?? "Failed to add record");
       setLastTx(null);
       setLastRecord(null);
     }
+  };
+
+  const buildPayload = () => {
+    const num = (v: string) => {
+      const n = Number(v);
+      return isFinite(n) ? n : NaN;
+    };
+    const total = num(totalVoters);
+    const p1v = num(party1Votes);
+    const p2v = num(party2Votes);
+    const p3v = num(party3Votes);
+    const p4v = party4Votes ? num(party4Votes) : null;
+    const p5v = party5Votes ? num(party5Votes) : null;
+    if ([total, p1v, p2v, p3v].some((n) => isNaN(n))) return null;
+    const parties = [
+      { name: party1Name.trim(), votes: p1v },
+      { name: party2Name.trim(), votes: p2v },
+      { name: party3Name.trim(), votes: p3v },
+    ];
+    if (party4Name.trim() && p4v !== null && !isNaN(p4v)) {
+      parties.push({ name: party4Name.trim(), votes: p4v });
+    }
+    if (party5Name.trim() && p5v !== null && !isNaN(p5v)) {
+      parties.push({ name: party5Name.trim(), votes: p5v });
+    }
+    return {
+      boothName: boothName.trim(),
+      officerName: officerName.trim(),
+      totalVoters: total,
+      parties,
+      timestamp: new Date().toISOString(),
+    };
   };
 
   const handleVerify = async () => {
@@ -189,35 +250,23 @@ function App() {
       return;
     }
     if (!verifyInput) {
-      setStatus("Enter record id or hash");
+      setStatus("Enter record id");
       return;
     }
     setStatus("Reading...");
     try {
-      let rec: RecordView;
-      if (verifyInput.startsWith("0x") && verifyInput.length === 66) {
-        rec = await reader.getRecord(verifyInput);
-      } else {
-        const id = Number(verifyInput);
-        rec = await reader.recordById(id);
-      }
+      const id = Number(verifyInput);
+      const rec = await reader.recordById(id);
       setVerified({
-        dataHash: rec.dataHash,
+        data: rec.data,
         cid: rec.cid,
         createdAt: Number(rec.createdAt),
         signer: rec.signer,
       });
-      if (rehashInput) {
-        const h = keccak256(toUtf8Bytes(rehashInput));
-        setRehashMatch(h.toLowerCase() === rec.dataHash.toLowerCase());
-      } else {
-        setRehashMatch(null);
-      }
       setStatus("Verified");
     } catch (err: any) {
       setStatus(err?.message ?? "Verify failed");
       setVerified(null);
-      setRehashMatch(null);
     }
   };
 
@@ -265,6 +314,12 @@ function App() {
                   onClick={() => setTab("verify")}
                 >
                   Verify Record
+                </button>
+                <button
+                  className={`tab ${tab === "view" ? "active" : ""}`}
+                  onClick={() => setTab("view")}
+                >
+                  View by Tx
                 </button>
               </div>
             </nav>
@@ -384,29 +439,77 @@ function App() {
             )}
 
             {tab === "add" && (
-              <div className="card single">
-                <h2>Add Record</h2>
-                <label className="label">Data (plain text)</label>
-                <textarea
-                  value={dataInput}
-                  onChange={(e) => setDataInput(e.target.value)}
-                  placeholder="Paste the content you pinned to IPFS via Pinata"
-                  rows={4}
-                />
-                <label className="label">CID</label>
-                <input
-                  value={cidInput}
-                  onChange={(e) => setCidInput(e.target.value)}
-                  placeholder="bafy..."
-                />
-                <button className="btn primary" onClick={handleAdd}>
-                  Store hash + CID on-chain
+          <div className="card single">
+            <h2>Add Record</h2>
+            <div className="form-grid">
+              <div>
+                <label className="label">1) Name of the Polling Booth *</label>
+                <input value={boothName} onChange={(e) => setBoothName(e.target.value)} />
+              </div>
+              <div>
+                <label className="label">2) Name of the Polling Officer *</label>
+                <input value={officerName} onChange={(e) => setOfficerName(e.target.value)} />
+              </div>
+              <div>
+                <label className="label">3) Total number of voters *</label>
+                <input value={totalVoters} onChange={(e) => setTotalVoters(e.target.value)} />
+              </div>
+              <div>
+                <label className="label">4) Party 1 name *</label>
+                <input value={party1Name} onChange={(e) => setParty1Name(e.target.value)} />
+              </div>
+              <div>
+                <label className="label">Party 1 votes *</label>
+                <input value={party1Votes} onChange={(e) => setParty1Votes(e.target.value)} />
+              </div>
+              <div>
+                <label className="label">5) Party 2 name *</label>
+                <input value={party2Name} onChange={(e) => setParty2Name(e.target.value)} />
+              </div>
+              <div>
+                <label className="label">Party 2 votes *</label>
+                <input value={party2Votes} onChange={(e) => setParty2Votes(e.target.value)} />
+              </div>
+              <div>
+                <label className="label">6) Party 3 name *</label>
+                <input value={party3Name} onChange={(e) => setParty3Name(e.target.value)} />
+              </div>
+              <div>
+                <label className="label">Party 3 votes *</label>
+                <input value={party3Votes} onChange={(e) => setParty3Votes(e.target.value)} />
+              </div>
+              <div>
+                <label className="label">7) Party 4 name (optional)</label>
+                <input value={party4Name} onChange={(e) => setParty4Name(e.target.value)} />
+              </div>
+              <div>
+                <label className="label">Party 4 votes (optional)</label>
+                <input value={party4Votes} onChange={(e) => setParty4Votes(e.target.value)} />
+              </div>
+              <div>
+                <label className="label">8) Party 5 name (optional)</label>
+                <input value={party5Name} onChange={(e) => setParty5Name(e.target.value)} />
+              </div>
+              <div>
+                <label className="label">Party 5 votes (optional)</label>
+                <input value={party5Votes} onChange={(e) => setParty5Votes(e.target.value)} />
+              </div>
+            </div>
+            <label className="label">CID (from upload or paste) *</label>
+            <input
+              value={cidInput}
+              onChange={(e) => setCidInput(e.target.value)}
+              placeholder="bafy..."
+            />
+            <button className="btn primary" onClick={handleAdd}>
+              Store hash + CID on-chain
                 </button>
                 <p className="hint">Warning: data is public and immutable.</p>
                 {lastRecord && (
                   <div className="result">
                     <p><strong>Record id:</strong> {lastRecord.id}</p>
-                    <p><strong>dataHash:</strong> {lastRecord.dataHash}</p>
+                    <p><strong>data:</strong></p>
+                    <pre className="mono block">{lastRecord.data}</pre>
                     <p><strong>cid:</strong> {lastRecord.cid}</p>
                     {lastTx && (
                       <p>
@@ -424,33 +527,100 @@ function App() {
             {tab === "verify" && (
               <div className="card single">
                 <h2>Verify</h2>
-                <label className="label">Record id or data hash (0x...)</label>
+                <label className="label">Record id</label>
                 <input
                   value={verifyInput}
                   onChange={(e) => setVerifyInput(e.target.value)}
-                  placeholder="e.g., 2 or 0xf3...ab21"
-                />
-                <label className="label">Optional: paste original data to re-hash</label>
-                <textarea
-                  value={rehashInput}
-                  onChange={(e) => setRehashInput(e.target.value)}
-                  rows={3}
-                  placeholder="Original content to confirm integrity"
+                  placeholder="e.g., 2"
                 />
                 <button className="btn primary" onClick={handleVerify}>
                   Verify record
                 </button>
                 {verified && (
                   <div className="result">
-                    <p><strong>dataHash:</strong> {verified.dataHash}</p>
+                    <p><strong>data:</strong></p>
+                    <pre className="mono block">{verified.data}</pre>
                     <p><strong>cid:</strong> {verified.cid}</p>
                     <p><strong>signer:</strong> {verified.signer}</p>
                     <p><strong>createdAt:</strong> {new Date(verified.createdAt * 1000).toISOString()}</p>
-                    {rehashMatch !== null && (
-                      <p className={rehashMatch ? "ok" : "warn"}>
-                        Re-hash match: {rehashMatch ? "yes" : "no"}
-                      </p>
-                    )}
+                    <p>
+                      <strong>IPFS link:</strong>{" "}
+                      <a href={`https://ipfs.io/ipfs/${verified.cid}`} target="_blank" rel="noreferrer">
+                        https://ipfs.io/ipfs/{verified.cid}
+                      </a>
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {tab === "view" && (
+              <div className="card single">
+                <h2>View Record by Tx</h2>
+                <label className="label">Transaction hash</label>
+                <input
+                  value={viewTx}
+                  onChange={(e) => setViewTx(e.target.value)}
+                  placeholder="0x..."
+                />
+                <button
+                  className="btn primary"
+                  onClick={async () => {
+                    if (!reader || !rpcProvider) {
+                      setStatus("Set RPC and contract address");
+                      return;
+                    }
+                    if (!viewTx || !viewTx.startsWith("0x")) {
+                      setStatus("Enter a valid tx hash");
+                      return;
+                    }
+                    setStatus("Fetching tx...");
+                    try {
+                      const receipt = await rpcProvider.getTransactionReceipt(viewTx);
+                      if (!receipt) throw new Error("Tx not found or not yet mined");
+                      const iface = reader.interface;
+                      const parsed = receipt.logs
+                        .map((log) => {
+                          try {
+                            return iface.parseLog(log);
+                          } catch {
+                            return null;
+                          }
+                        })
+                        .find((p) => p && p.name === "RecordStored");
+                      if (!parsed) throw new Error("No RecordStored event in this tx");
+                      const data = parsed.args.data as string;
+                      const cid = parsed.args.cid as string;
+                      const signer = parsed.args.signer as string;
+                      const createdAt = Number(parsed.args.createdAt);
+                      setViewResult({
+                        data,
+                        cid,
+                        signer,
+                        createdAt,
+                      });
+                      setStatus("Tx loaded");
+                    } catch (err: any) {
+                      setStatus(err?.message || "Failed to read tx");
+                      setViewResult(null);
+                    }
+                  }}
+                >
+                  Fetch
+                </button>
+                {viewResult && (
+                  <div className="result">
+                    <p><strong>Data (plaintext):</strong></p>
+                    <pre className="mono block">{viewResult.data}</pre>
+                    <p><strong>CID:</strong> {viewResult.cid}</p>
+                    <p>
+                      <strong>IPFS link:</strong>{" "}
+                      <a href={`https://ipfs.io/ipfs/${viewResult.cid}`} target="_blank" rel="noreferrer">
+                        https://ipfs.io/ipfs/{viewResult.cid}
+                      </a>
+                    </p>
+                    <p><strong>Signer:</strong> {viewResult.signer}</p>
+                    <p><strong>Timestamp:</strong> {new Date(viewResult.createdAt * 1000).toISOString()}</p>
                   </div>
                 )}
               </div>
