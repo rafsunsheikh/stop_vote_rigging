@@ -611,7 +611,15 @@ function App() {
                 {viewResult && (
                   <div className="result">
                     <p><strong>Data (plaintext):</strong></p>
-                    <pre className="mono block">{viewResult.data}</pre>
+                    <pre className="mono block">
+                      {(() => {
+                        try {
+                          return JSON.stringify(JSON.parse(viewResult.data), null, 2);
+                        } catch {
+                          return viewResult.data;
+                        }
+                      })()}
+                    </pre>
                     <p><strong>CID:</strong> {viewResult.cid}</p>
                     <p>
                       <strong>IPFS link:</strong>{" "}
