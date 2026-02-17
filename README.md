@@ -50,9 +50,9 @@ Optional: other RPCs, `GAS_REPORT`, `CMC_API_KEY`, Playwright vars.
 
 ## 8) Frontend (Vite React UI)
 - Location: `ui/`
-- Env: set `VITE_BASE_SEPOLIA_RPC_URL`, `VITE_CONTRACT_ADDRESS`, and optional `VITE_PIN_SERVER_URL` (defaults to `/api/pin`) in `ui/.env`
+- Env: set `VITE_BASE_SEPOLIA_RPC_URL`, `VITE_CONTRACT_ADDRESS`, optional `VITE_PIN_SERVER_URL` (defaults to `/api/pin`), plus **auth**: `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in `ui/.env`
 - Run dev server: `cd ui && npm run dev`
-- Features: connect wallet (MetaMask), add record (hash + CID), verify by id/hash, optional re-hash check, and upload file to Pinata (auto-fills CID). Tx links point to BaseScan Sepolia.
+- Features: connect wallet (MetaMask), sign up / sign in (Supabase email/password), upload file to Pinata (CID auto-fills), add record (plaintext JSON + CID), verify by id, view by tx, and open IPFS links. Tx links point to BaseScan Sepolia.
 
 ## 9) Quick .env example (Base Sepolia)
 ```

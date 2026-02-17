@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BrowserProvider, Contract, JsonRpcProvider } from "ethers";
 import "./App.css";
+import { supabase } from "./lib/supabase";
 
 declare global {
   interface Window {
@@ -64,6 +65,10 @@ function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [viewTx, setViewTx] = useState("");
   const [viewResult, setViewResult] = useState<RecordView | null>(null);
+  const [userEmail, setUserEmail] = useState("");
+  const [userPassword, setUserPassword] = useState("");
+  const [authMode, setAuthMode] = useState<"signin" | "signup">("signup");
+  const [sessionEmail, setSessionEmail] = useState<string | null>(null);
 
   const rpcProvider = useMemo(() => {
     if (!RPC_URL) return null;
@@ -96,6 +101,47 @@ function App() {
       setNetworkOk(null);
     }
   };
+
+  const handleAuth = async () => {
+    if (!supabase) {
+      setStatus("Supabase env vars missing.");
+      return;
+    }
+    if (!userEmail || !userPassword) {
+      setStatus("Enter email and password");
+      return;
+    }
+    setStatus(authMode === "signup" ? "Signing up..." : "Signing in...");
+    try {
+      if (authMode === "signup") {
+        const { data, error } = await supabase.auth.signUp({ email: userEmail, password: userPassword });
+        if (error) throw error;
+        setSessionEmail(data.user?.email || null);
+        setStatus("Signup successful. Check your email if confirmation is required.");
+      } else {
+        const { data, error } = await supabase.auth.signInWithPassword({
+          email: userEmail,
+          password: userPassword,
+        });
+        if (error) throw error;
+        setSessionEmail(data.session?.user.email || null);
+        setStatus("Signed in");
+      }
+    } catch (err: any) {
+      setStatus(err.message || "Auth failed");
+    }
+  };
+
+  useEffect(() => {
+    if (!supabase) return;
+    supabase.auth.getSession().then(({ data }) => setSessionEmail(data.session?.user.email || null));
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+      setSessionEmail(session?.user.email || null);
+    });
+    return () => {
+      listener?.subscription?.unsubscribe();
+    };
+  }, []);
 
   const connectWallet = async () => {
     if (!window.ethereum) {
@@ -281,6 +327,58 @@ function App() {
       <div className="layout">
         <aside className="sidebar">
           <div className="sidebar-title">Workspace</div>
+          <div className="sidebar-section">Account</div>
+          <div className="card auth-card">
+            {sessionEmail ? (
+              <>
+                <p className="muted small">Signed in as</p>
+                <p className="eyebrow">{sessionEmail}</p>
+                <button
+                  className="btn"
+                  onClick={async () => {
+                    await supabase?.auth.signOut();
+                    setSessionEmail(null);
+                    setStatus("Signed out");
+                  }}
+                >
+                  Sign out
+                </button>
+              </>
+            ) : (
+              <>
+                <div className="auth-toggle">
+                  <button
+                    className={`pill ${authMode === "signup" ? "active" : ""}`}
+                    onClick={() => setAuthMode("signup")}
+                  >
+                    Sign Up
+                  </button>
+                  <button
+                    className={`pill ${authMode === "signin" ? "active" : ""}`}
+                    onClick={() => setAuthMode("signin")}
+                  >
+                    Sign In
+                  </button>
+                </div>
+                <input
+                  className="auth-input"
+                  placeholder="Email"
+                  value={userEmail}
+                  onChange={(e) => setUserEmail(e.target.value)}
+                />
+                <input
+                  className="auth-input"
+                  type="password"
+                  placeholder="Password"
+                  value={userPassword}
+                  onChange={(e) => setUserPassword(e.target.value)}
+                />
+                <button className="btn" onClick={handleAuth}>
+                  {authMode === "signup" ? "Create account" : "Sign in"}
+                </button>
+              </>
+            )}
+          </div>
           <div className="sidebar-section">IPFS</div>
           <button className="side-btn active">Files</button>
           <button className="side-btn">Groups</button>
@@ -339,7 +437,7 @@ function App() {
             <p className="eyebrow">PUBLIC & PERMANENT (BASE SEPOLIA)</p>
             <h1>Stop Vote Rigging — Proof UI</h1>
             <p className="lede">
-              Store a hash + CID on-chain. Content lives on Pinata/IPFS; anyone can verify with the tx hash or
+              Store public data + CID on-chain. Content lives on Pinata/IPFS; anyone can verify with the tx hash or
               record id.
             </p>
           </header>
@@ -502,7 +600,7 @@ function App() {
               placeholder="bafy..."
             />
             <button className="btn primary" onClick={handleAdd}>
-              Store hash + CID on-chain
+              Store data + CID on-chain
                 </button>
                 <p className="hint">Warning: data is public and immutable.</p>
                 {lastRecord && (
