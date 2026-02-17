@@ -35,6 +35,17 @@ type FileRow = {
   createdAt: string;
 };
 
+const ROLE_OPTIONS = [
+  "Pooling Officer",
+  "Magistrate",
+  "DC Office",
+  "Election Commission Office",
+  "Pooling Booth Agent",
+  "Visitor",
+];
+const WRITE_ROLES = new Set(["Pooling Officer", "Pooling Booth Agent"]);
+const ADMIN_EMAIL = import.meta.env.VITE_ADMIN_EMAIL as string | undefined;
+
 function App() {
   const [account, setAccount] = useState<string | null>(null);
   const [networkOk, setNetworkOk] = useState<boolean | null>(null);
@@ -61,14 +72,23 @@ function App() {
   const [lastTx, setLastTx] = useState<string | null>(null);
   const [lastRecord, setLastRecord] = useState<{ id: string; data: string; cid: string } | null>(null);
   const [uploading, setUploading] = useState(false);
-  const [tab, setTab] = useState<"upload" | "add" | "verify" | "view">("upload");
+  const [tab, setTab] = useState<"upload" | "add" | "verify" | "view" | "admin">("upload");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [viewTx, setViewTx] = useState("");
   const [viewResult, setViewResult] = useState<RecordView | null>(null);
   const [userEmail, setUserEmail] = useState("");
   const [userPassword, setUserPassword] = useState("");
+  const [userPassword2, setUserPassword2] = useState("");
   const [authMode, setAuthMode] = useState<"signin" | "signup">("signup");
   const [sessionEmail, setSessionEmail] = useState<string | null>(null);
+  const [sessionToken, setSessionToken] = useState<string | null>(null);
+  const [userCategory, setUserCategory] = useState<string | null>(null);
+  const [userApproved, setUserApproved] = useState<boolean>(false);
+  const [fullName, setFullName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [organization, setOrganization] = useState("");
+  const [adminPending, setAdminPending] = useState<any[]>([]);
+  const [adminLoading, setAdminLoading] = useState(false);
 
   const rpcProvider = useMemo(() => {
     if (!RPC_URL) return null;
@@ -111,13 +131,39 @@ function App() {
       setStatus("Enter email and password");
       return;
     }
+    if (authMode === "signup") {
+      if (!userCategory) {
+        setStatus("Select account category");
+        return;
+      }
+      if (!passwordStrong(userPassword)) {
+        setStatus("Password too weak (8+ chars, upper, lower, number)");
+        return;
+      }
+      if (userPassword !== userPassword2) {
+        setStatus("Passwords do not match");
+        return;
+      }
+    }
     setStatus(authMode === "signup" ? "Signing up..." : "Signing in...");
     try {
       if (authMode === "signup") {
-        const { data, error } = await supabase.auth.signUp({ email: userEmail, password: userPassword });
+        const { data, error } = await supabase.auth.signUp({
+          email: userEmail,
+          password: userPassword,
+          options: {
+            data: {
+              category: userCategory,
+              fullName,
+              phone,
+              organization,
+              approved: false,
+            },
+          },
+        });
         if (error) throw error;
         setSessionEmail(data.user?.email || null);
-        setStatus("Signup successful. Check your email if confirmation is required.");
+        setStatus("Signup submitted. Await admin approval.");
       } else {
         const { data, error } = await supabase.auth.signInWithPassword({
           email: userEmail,
@@ -125,6 +171,10 @@ function App() {
         });
         if (error) throw error;
         setSessionEmail(data.session?.user.email || null);
+        setSessionToken(data.session?.access_token || null);
+        const meta = data.session?.user.user_metadata || {};
+        setUserCategory(meta.category || null);
+        setUserApproved(Boolean(meta.approved));
         setStatus("Signed in");
       }
     } catch (err: any) {
@@ -134,14 +184,68 @@ function App() {
 
   useEffect(() => {
     if (!supabase) return;
-    supabase.auth.getSession().then(({ data }) => setSessionEmail(data.session?.user.email || null));
+    supabase.auth.getSession().then(({ data }) => {
+      setSessionEmail(data.session?.user.email || null);
+      setSessionToken(data.session?.access_token || null);
+      const meta = data.session?.user.user_metadata || {};
+      setUserCategory(meta.category || null);
+      setUserApproved(Boolean(meta.approved));
+    });
     const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
       setSessionEmail(session?.user.email || null);
+      setSessionToken(session?.access_token || null);
+      const meta = session?.user.user_metadata || {};
+      setUserCategory(meta.category || null);
+      setUserApproved(Boolean(meta.approved));
     });
     return () => {
       listener?.subscription?.unsubscribe();
     };
   }, []);
+
+  const canWrite = !!sessionEmail && userApproved && userCategory && WRITE_ROLES.has(userCategory);
+  const isAdmin = !!sessionEmail && ADMIN_EMAIL && sessionEmail === ADMIN_EMAIL;
+
+  const passwordStrong = (pw: string) =>
+    pw.length >= 8 && /[a-z]/.test(pw) && /[A-Z]/.test(pw) && /\d/.test(pw);
+
+  const fetchPending = async () => {
+    if (!sessionToken) return;
+    setAdminLoading(true);
+    try {
+      const res = await fetch(`${PIN_SERVER}/admin/pending-users`, {
+        headers: { Authorization: `Bearer ${sessionToken}` },
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const json = await res.json();
+      setAdminPending(json.pending || []);
+      setStatus("Loaded pending users");
+    } catch (err: any) {
+      setStatus(err.message || "Failed to load pending");
+    } finally {
+      setAdminLoading(false);
+    }
+  };
+
+  const decideUser = async (userId: string, approve: boolean) => {
+    if (!sessionToken) return;
+    setStatus(approve ? "Approving..." : "Rejecting...");
+    try {
+      const res = await fetch(`${PIN_SERVER}/admin/approve`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${sessionToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ userId, approve }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      await fetchPending();
+      setStatus(approve ? "Approved" : "Rejected");
+    } catch (err: any) {
+      setStatus(err.message || "Action failed");
+    }
+  };
 
   const connectWallet = async () => {
     if (!window.ethereum) {
@@ -155,6 +259,10 @@ function App() {
   };
 
   const handleUpload = async (file: File) => {
+    if (!canWrite) {
+      setStatus("You do not have write permission.");
+      return;
+    }
     if (file.size > 20 * 1024 * 1024) {
       setStatus("File too large (max 20MB)");
       return;
@@ -187,6 +295,10 @@ function App() {
   };
 
   const handleAdd = async () => {
+    if (!canWrite) {
+      setStatus("You do not have write permission.");
+      return;
+    }
     if (!CONTRACT_ADDRESS || !RPC_URL) {
       setStatus("Set CONTRACT_ADDRESS and RPC in .env");
       return;
@@ -322,6 +434,70 @@ function App() {
       f.cid.toLowerCase().includes(search.toLowerCase())
   );
 
+  // ---- Auth-only landing ----
+  if (!sessionEmail || !userApproved) {
+    return (
+      <div className="page auth-only">
+        <div className="auth-center card">
+          <h1>Stop Vote Rigging — Login / Signup</h1>
+          <p className="muted">Access is gated by admin approval. Choose your category and sign up.</p>
+          <div className="auth-toggle">
+            <button className={`pill ${authMode === "signup" ? "active" : ""}`} onClick={() => setAuthMode("signup")}>
+              Sign Up
+            </button>
+            <button className={`pill ${authMode === "signin" ? "active" : ""}`} onClick={() => setAuthMode("signin")}>
+              Sign In
+            </button>
+          </div>
+          <input className="auth-input" placeholder="Email" value={userEmail} onChange={(e) => setUserEmail(e.target.value)} />
+          <input
+            className="auth-input"
+            type="password"
+            placeholder="Password"
+            value={userPassword}
+            onChange={(e) => setUserPassword(e.target.value)}
+          />
+          {authMode === "signup" && (
+            <>
+              <input
+                className="auth-input"
+                type="password"
+                placeholder="Confirm password"
+                value={userPassword2}
+                onChange={(e) => setUserPassword2(e.target.value)}
+              />
+              <select className="auth-input" value={userCategory || ""} onChange={(e) => setUserCategory(e.target.value)}>
+                <option value="">Select account category</option>
+                {ROLE_OPTIONS.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+              <input className="auth-input" placeholder="Full name" value={fullName} onChange={(e) => setFullName(e.target.value)} />
+              <input className="auth-input" placeholder="Phone" value={phone} onChange={(e) => setPhone(e.target.value)} />
+              <input
+                className="auth-input"
+                placeholder="Organization / Office"
+                value={organization}
+                onChange={(e) => setOrganization(e.target.value)}
+              />
+              <p className="muted small">
+                Roles with write permission: Pooling Officer, Pooling Booth Agent. Others get read-only access once approved.
+              </p>
+            </>
+          )}
+          <button className="btn primary" onClick={handleAuth}>
+            {authMode === "signup" ? "Create account" : "Sign in"}
+          </button>
+          <p className="status-line">
+            Status: {status} {userApproved ? "" : "(waiting for approval)"}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="page">
       <div className="layout">
@@ -395,18 +571,22 @@ function App() {
             <nav className="nav">
               <div className="brand">Stop Vote Rigging</div>
               <div className="nav-actions">
-                <button
-                  className={`tab ${tab === "upload" ? "active" : ""}`}
-                  onClick={() => setTab("upload")}
-                >
-                  Upload File
-                </button>
-                <button
-                  className={`tab ${tab === "add" ? "active" : ""}`}
-                  onClick={() => setTab("add")}
-                >
-                  Add Record
-                </button>
+                {canWrite && (
+                  <>
+                    <button
+                      className={`tab ${tab === "upload" ? "active" : ""}`}
+                      onClick={() => setTab("upload")}
+                    >
+                      Upload File
+                    </button>
+                    <button
+                      className={`tab ${tab === "add" ? "active" : ""}`}
+                      onClick={() => setTab("add")}
+                    >
+                      Add Record
+                    </button>
+                  </>
+                )}
                 <button
                   className={`tab ${tab === "verify" ? "active" : ""}`}
                   onClick={() => setTab("verify")}
@@ -419,6 +599,17 @@ function App() {
                 >
                   View by Tx
                 </button>
+                {isAdmin && (
+                  <button
+                    className={`tab ${tab === "admin" ? "active" : ""}`}
+                    onClick={() => {
+                      setTab("admin");
+                      fetchPending();
+                    }}
+                  >
+                    Admin
+                  </button>
+                )}
               </div>
             </nav>
             <div className="wallet-float">
@@ -452,6 +643,7 @@ function App() {
               />
               <button
                 className="add-btn"
+                disabled={!canWrite}
                 onClick={() => {
                   fileInputRef.current?.click();
                 }}
@@ -494,16 +686,20 @@ function App() {
                   <div className="col size">{(f.size / 1024).toFixed(2)} KB</div>
                   <div className="col date">{new Date(f.createdAt).toLocaleDateString()}</div>
                   <div className="col actions">
-                    <button
-                      className="pill"
-                      onClick={() => {
-                        setCidInput(f.cid);
-                        setTab("add");
-                        setStatus(`CID prefilled from ${f.name}`);
-                      }}
-                    >
-                      Use CID
-                    </button>
+                    {canWrite ? (
+                      <button
+                        className="pill"
+                        onClick={() => {
+                          setCidInput(f.cid);
+                          setTab("add");
+                          setStatus(`CID prefilled from ${f.name}`);
+                        }}
+                      >
+                        Use CID
+                      </button>
+                    ) : (
+                      <span className="muted small">Read only</span>
+                    )}
                   </div>
                 </div>
               ))}
@@ -729,6 +925,29 @@ function App() {
                     <p><strong>Timestamp:</strong> {new Date(viewResult.createdAt * 1000).toISOString()}</p>
                   </div>
                 )}
+              </div>
+            )}
+
+            {tab === "admin" && isAdmin && (
+              <div className="card single">
+                <h2>Admin — Pending approvals</h2>
+                <button className="btn" onClick={fetchPending} disabled={adminLoading}>
+                  {adminLoading ? "Loading..." : "Refresh"}
+                </button>
+                {adminPending.length === 0 && <p className="muted">No pending users.</p>}
+                {adminPending.map((u) => (
+                  <div key={u.id} className="row admin-row">
+                    <div>
+                      <p><strong>{u.email}</strong></p>
+                      <p className="muted small">{u.category}</p>
+                      <p className="muted small">{u.fullName || ""} {u.phone ? `· ${u.phone}` : ""}</p>
+                    </div>
+                    <div className="actions">
+                      <button className="pill ok" onClick={() => decideUser(u.id, true)}>Approve</button>
+                      <button className="pill warn" onClick={() => decideUser(u.id, false)}>Reject</button>
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
           </section>
