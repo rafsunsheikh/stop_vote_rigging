@@ -299,6 +299,13 @@ textarea {
   gap: 6px;
 }
 
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+
 .hint,
 .muted {
   font-size: 12px;

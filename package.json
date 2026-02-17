@@ -16,7 +16,8 @@
     "deploy:polygon-amoy": "npx hardhat run scripts/deploy.ts --network polygon-amoy",
     "record:add": "npx ts-node scripts/addRecord.ts",
     "record:verify": "npx ts-node scripts/verifyRecord.ts",
-    "pin:serve": "node server/pin.js"
+    "pin:serve": "node server/pin.js",
+    "start": "node server/pin.js"
   },
   "keywords": [],
   "author": "",
