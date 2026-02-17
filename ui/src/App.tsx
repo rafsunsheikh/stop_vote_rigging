@@ -13,7 +13,10 @@ const CONTRACT_ADDRESS = import.meta.env.VITE_CONTRACT_ADDRESS as string | undef
 const RPC_URL =
   (import.meta.env.VITE_BASE_SEPOLIA_RPC_URL as string | undefined) ||
   (import.meta.env.VITE_RPC_URL as string | undefined);
-const PIN_SERVER = import.meta.env.VITE_PIN_SERVER_URL || "/api/pin";
+// Pin server base (set VITE_PIN_SERVER_URL to host or host + /api).
+const PIN_BASE = import.meta.env.VITE_PIN_SERVER_URL || "/api";
+const PIN_FILE_URL = PIN_BASE.endsWith("/pin") ? PIN_BASE : `${PIN_BASE}/pin`;
+const ADMIN_BASE = PIN_BASE.replace(/\/pin$/, "") + "/admin";
 
 const ABI = [
   "function storeRecord(string data, string cid) external returns (uint256)",
@@ -203,18 +206,33 @@ function App() {
     };
   }, []);
 
-  const canWrite = !!sessionEmail && userApproved && userCategory && WRITE_ROLES.has(userCategory);
-  const isAdmin = !!sessionEmail && ADMIN_EMAIL && sessionEmail === ADMIN_EMAIL;
+  const isAdmin = !!sessionEmail && ADMIN_EMAIL && sessionEmail.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+  const effectiveApproved = userApproved || isAdmin;
+  const canWrite = !!sessionEmail && effectiveApproved && userCategory && WRITE_ROLES.has(userCategory);
 
   const passwordStrong = (pw: string) =>
     pw.length >= 8 && /[a-z]/.test(pw) && /[A-Z]/.test(pw) && /\d/.test(pw);
 
   const fetchPending = async () => {
-    if (!sessionToken) return;
+    let token = sessionToken;
+    if (!token && supabase) {
+      const { data } = await supabase.auth.getSession();
+      token = data.session?.access_token || null;
+      if (token) {
+        setSessionToken(token);
+        const meta = data.session?.user.user_metadata || {};
+        setUserCategory(meta.category || null);
+        setUserApproved(Boolean(meta.approved));
+      }
+    }
+    if (!token) {
+      setStatus("Missing admin session token; please sign in again.");
+      return;
+    }
     setAdminLoading(true);
     try {
-      const res = await fetch(`${PIN_SERVER}/admin/pending-users`, {
-        headers: { Authorization: `Bearer ${sessionToken}` },
+      const res = await fetch(`${ADMIN_BASE}/pending-users`, {
+        headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) throw new Error(await res.text());
       const json = await res.json();
@@ -228,13 +246,22 @@ function App() {
   };
 
   const decideUser = async (userId: string, approve: boolean) => {
-    if (!sessionToken) return;
+    let token = sessionToken;
+    if (!token && supabase) {
+      const { data } = await supabase.auth.getSession();
+      token = data.session?.access_token || null;
+      if (token) setSessionToken(token);
+    }
+    if (!token) {
+      setStatus("Missing admin session token; please sign in again.");
+      return;
+    }
     setStatus(approve ? "Approving..." : "Rejecting...");
     try {
-      const res = await fetch(`${PIN_SERVER}/admin/approve`, {
+      const res = await fetch(`${ADMIN_BASE}/approve`, {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${sessionToken}`,
+          Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({ userId, approve }),
@@ -272,7 +299,7 @@ function App() {
     try {
       const form = new FormData();
       form.append("file", file);
-      const res = await fetch(PIN_SERVER, { method: "POST", body: form });
+      const res = await fetch(PIN_FILE_URL, { method: "POST", body: form });
       if (!res.ok) {
         const txt = await res.text();
         throw new Error(txt);
@@ -435,7 +462,7 @@ function App() {
   );
 
   // ---- Auth-only landing ----
-  if (!sessionEmail || !userApproved) {
+  if (!sessionEmail || (!effectiveApproved)) {
     return (
       <div className="page auth-only">
         <div className="auth-center card">
@@ -491,7 +518,7 @@ function App() {
             {authMode === "signup" ? "Create account" : "Sign in"}
           </button>
           <p className="status-line">
-            Status: {status} {userApproved ? "" : "(waiting for approval)"}
+            Status: {status} {effectiveApproved ? "" : "(waiting for approval)"}
           </p>
         </div>
       </div>
