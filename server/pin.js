@@ -62,7 +62,7 @@ app.post("/api/pin-json", express.json(), async (req, res) => {
   }
 });
 
-const port = process.env.PIN_SERVER_PORT || 3001;
+const port = process.env.PORT || process.env.PIN_SERVER_PORT || 3001;
 app.listen(port, () => {
   console.log(`Pin server listening on http://localhost:${port}`);
 });
