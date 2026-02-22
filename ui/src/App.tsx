@@ -18,6 +18,7 @@ const RPC_URL =
 const PIN_BASE = import.meta.env.VITE_PIN_SERVER_URL || "/api";
 const PIN_FILE_URL = PIN_BASE.endsWith("/pin") ? PIN_BASE : `${PIN_BASE}/pin`;
 const ADMIN_BASE = PIN_BASE.replace(/\/pin$/, "") + "/admin";
+const PENDING_BASE = PIN_BASE.replace(/\/pin$/, "") + "/pending";
 
 const ABI = [
   "function storeRecord(string data, string cid) external returns (uint256)",
@@ -76,7 +77,7 @@ function App() {
   const [lastTx, setLastTx] = useState<string | null>(null);
   const [lastRecord, setLastRecord] = useState<{ id: string; data: string; cid: string } | null>(null);
   const [uploading, setUploading] = useState(false);
-  const [tab, setTab] = useState<"upload" | "add" | "verify" | "view" | "admin">("upload");
+  const [tab, setTab] = useState<"upload" | "add" | "pending" | "verify" | "view" | "admin">("upload");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [viewTx, setViewTx] = useState("");
   const [viewResult, setViewResult] = useState<RecordView | null>(null);
@@ -97,6 +98,9 @@ function App() {
   const [organization, setOrganization] = useState("");
   const [adminPending, setAdminPending] = useState<any[]>([]);
   const [adminLoading, setAdminLoading] = useState(false);
+  const [pendingResults, setPendingResults] = useState<any[]>([]);
+  const [pendingLoading, setPendingLoading] = useState(false);
+  const [expectedAgents, setExpectedAgents] = useState("1");
 
   const rpcProvider = useMemo(() => {
     if (!RPC_URL) return null;
@@ -371,16 +375,8 @@ function App() {
       setStatus("You do not have write permission.");
       return;
     }
-    if (!CONTRACT_ADDRESS || !RPC_URL) {
-      setStatus("Set CONTRACT_ADDRESS and RPC in .env");
-      return;
-    }
     if (!cidInput) {
       setStatus("Provide CID (upload file first or paste CID)");
-      return;
-    }
-    if (!window.ethereum) {
-      setStatus("No wallet detected");
       return;
     }
     // Validate required fields (1-6)
@@ -404,41 +400,67 @@ function App() {
       return;
     }
     const dataString = JSON.stringify(payload);
-    setStatus("Sending transaction...");
+    // Presiding officer -> create pending; others cannot submit here.
+    if (userCategory !== "Presiding officer") {
+      setStatus("Only Presiding officers can submit results. Pooling agents should sign in Pending tab.");
+      return;
+    }
+    let token = sessionToken;
+    if (!token && supabase) {
+      const { data } = await supabase.auth.getSession();
+      token = data.session?.access_token || null;
+    }
+    if (!token) {
+      setStatus("Missing session token; re-login.");
+      return;
+    }
+    const expected = Number(expectedAgents);
+    if (!Number.isFinite(expected) || expected <= 0) {
+      setStatus("Expected agents must be a positive number.");
+      return;
+    }
+    setStatus("Creating pending result...");
     try {
-      const provider = new BrowserProvider(window.ethereum);
-      const signer = await provider.getSigner();
-      const contract = new Contract(CONTRACT_ADDRESS, ABI, signer);
-      const tx = await contract.storeRecord(dataString, cidInput);
-      const receipt = await tx.wait();
-      let parsed: any = null;
-      try {
-        const iface = contract.interface;
-        parsed = receipt?.logs
-          ?.map((log: any) => {
-            try {
-              return iface.parseLog(log);
-            } catch {
-              return null;
-            }
-          })
-          .find((p: any) => p && p.name === "RecordStored");
-      } catch {
-        /* ignore */
-      }
-      setLastTx(receipt?.hash ?? tx.hash);
-      const storedData = parsed ? (parsed.args.data as string) : dataString;
-      const storedCid = parsed ? (parsed.args.cid as string) : cidInput;
-      setLastRecord({
-        id: parsed ? parsed.args.id.toString() : "-",
-        data: storedData,
-        cid: storedCid,
+      const res = await fetch(`${PENDING_BASE}`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          data: dataString,
+          cid: cidInput,
+          expectedAgents: expected,
+        }),
       });
-      setStatus(`Stored! Tx: ${receipt?.hash ?? tx.hash}`);
+      if (!res.ok) throw new Error(await res.text());
+      setStatus(`Pending created. Await ${expected} agent signatures.`);
+      fetchPendingResults();
     } catch (err: any) {
-      setStatus(err?.message ?? "Failed to add record");
-      setLastTx(null);
-      setLastRecord(null);
+      setStatus(err.message || "Failed to create pending");
+    }
+  };
+
+  const fetchPendingResults = async () => {
+    let token = sessionToken;
+    if (!token && supabase) {
+      const { data } = await supabase.auth.getSession();
+      token = data.session?.access_token || null;
+    }
+    if (!token) return;
+    setPendingLoading(true);
+    try {
+      const res = await fetch(`${PENDING_BASE}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const json = await res.json();
+      setPendingResults(json.items || []);
+      setStatus("Loaded pending results");
+    } catch (err: any) {
+      setStatus(err.message || "Failed to load pending results");
+    } finally {
+      setPendingLoading(false);
     }
   };
 
@@ -722,18 +744,31 @@ function App() {
               <div className="nav-actions">
                 {canWrite && (
                   <>
-                    <button
-                      className={`tab ${tab === "upload" ? "active" : ""}`}
-                      onClick={() => setTab("upload")}
-                    >
-                      Upload File
-                    </button>
-                    <button
-                      className={`tab ${tab === "add" ? "active" : ""}`}
-                      onClick={() => setTab("add")}
-                    >
-                      Add Record
-                    </button>
+                {canWrite && (
+                  <button
+                    className={`tab ${tab === "upload" ? "active" : ""}`}
+                    onClick={() => setTab("upload")}
+                  >
+                    Upload File
+                  </button>
+                )}
+                {canWrite && (
+                  <button
+                    className={`tab ${tab === "add" ? "active" : ""}`}
+                    onClick={() => setTab("add")}
+                  >
+                    Add Record
+                  </button>
+                )}
+                <button
+                  className={`tab ${tab === "pending" ? "active" : ""}`}
+                  onClick={() => {
+                    fetchPendingResults();
+                    setTab("pending");
+                  }}
+                >
+                  Pending
+                </button>
                   </>
                 )}
                 <button
@@ -881,7 +916,7 @@ function App() {
               </div>
             )}
 
-            {tab === "add" && (
+            {tab === "add" && canWrite && (
           <div className="card single">
             <h2>Add Record</h2>
             <div className="form-grid">
@@ -944,8 +979,19 @@ function App() {
               onChange={(e) => setCidInput(e.target.value)}
               placeholder="bafy..."
             />
+            {userCategory === "Presiding officer" && (
+              <>
+                <label className="label">Expected pooling agents to sign</label>
+                <input
+                  value={expectedAgents}
+                  onChange={(e) => setExpectedAgents(e.target.value)}
+                  placeholder="e.g., 2"
+                />
+                <p className="hint">Result will stay pending until this many agents sign it.</p>
+              </>
+            )}
             <button className="btn primary" onClick={handleAdd}>
-              Store data + CID on-chain
+              {userCategory === "Presiding officer" ? "Submit pending result" : "Submit"}
                 </button>
                 <p className="hint">Warning: data is public and immutable.</p>
                 {lastRecord && (
@@ -964,6 +1010,125 @@ function App() {
                     )}
                   </div>
                 )}
+              </div>
+            )}
+
+            {tab === "pending" && (
+              <div className="card single">
+                <h2>Pending results</h2>
+                <button className="btn" onClick={fetchPendingResults} disabled={pendingLoading}>
+                  {pendingLoading ? "Loading..." : "Refresh"}
+                </button>
+                {pendingResults.length === 0 && <p className="muted">No pending entries.</p>}
+                {pendingResults.map((p) => {
+                  const signed = p.signed_agents?.length || 0;
+                  const expected = p.expected_agents || 0;
+                  const canSign =
+                    userCategory === "Pooling agents" &&
+                    signupBooth &&
+                    p.booth === signupBooth &&
+                    !(p.signed_agents || []).includes(sessionEmail);
+                  const canFinalize =
+                    userCategory === "Presiding officer" &&
+                    p.presiding_email === sessionEmail &&
+                    signed >= expected &&
+                    !p.tx_hash;
+                  return (
+                    <div key={p.id} className="row pending-row">
+                      <div className="col">
+                        <p><strong>Booth:</strong> {p.booth}</p>
+                        <p className="muted small">{[p.division, p.district, p.constituency].filter(Boolean).join(" › ")}</p>
+                        <p><strong>CID:</strong> {p.cid}</p>
+                        <p><strong>Progress:</strong> {signed}/{expected} signatures</p>
+                        {p.tx_hash && (
+                          <p><strong>Tx:</strong> <a target="_blank" rel="noreferrer" href={`https://sepolia.basescan.org/tx/${p.tx_hash}`}>{p.tx_hash}</a></p>
+                        )}
+                      </div>
+                      <div className="actions">
+                        {canSign && (
+                          <button
+                            className="pill ok"
+                            onClick={async () => {
+                              let token = sessionToken;
+                              if (!token && supabase) {
+                                const { data } = await supabase.auth.getSession();
+                                token = data.session?.access_token || null;
+                              }
+                              if (!token) {
+                                setStatus("Missing session token; re-login.");
+                                return;
+                              }
+                              setStatus("Signing pending result...");
+                              try {
+                                const res = await fetch(`${PENDING_BASE}/sign`, {
+                                  method: "POST",
+                                  headers: {
+                                    Authorization: `Bearer ${token}`,
+                                    "Content-Type": "application/json",
+                                  },
+                                  body: JSON.stringify({ id: p.id }),
+                                });
+                                if (!res.ok) throw new Error(await res.text());
+                                setStatus("Signed.");
+                                fetchPendingResults();
+                              } catch (err: any) {
+                                setStatus(err.message || "Failed to sign");
+                              }
+                            }}
+                          >
+                            Sign
+                          </button>
+                        )}
+                        {canFinalize && (
+                          <button
+                            className="pill ok"
+                            onClick={async () => {
+                              if (!CONTRACT_ADDRESS || !RPC_URL) {
+                                setStatus("Set CONTRACT_ADDRESS and RPC in .env");
+                                return;
+                              }
+                              if (!window.ethereum) {
+                                setStatus("No wallet detected");
+                                return;
+                              }
+                              setStatus("Finalizing on-chain...");
+                              try {
+                                const provider = new BrowserProvider(window.ethereum);
+                                const signer = await provider.getSigner();
+                                const contract = new Contract(CONTRACT_ADDRESS, ABI, signer);
+                        const tx = await contract.storeRecord(p.data, p.cid);
+                        const receipt = await tx.wait();
+                        setLastTx(receipt?.hash ?? tx.hash);
+                        setLastRecord({ id: "-", data: p.data, cid: p.cid });
+                        let token = sessionToken;
+                                if (!token && supabase) {
+                                  const { data } = await supabase.auth.getSession();
+                                  token = data.session?.access_token || null;
+                                }
+                                if (token) {
+                                  await fetch(`${PENDING_BASE}/finalize`, {
+                                    method: "POST",
+                                    headers: {
+                                      Authorization: `Bearer ${token}`,
+                                      "Content-Type": "application/json",
+                                    },
+                                    body: JSON.stringify({ id: p.id, txHash: receipt?.hash ?? tx.hash }),
+                                  });
+                                }
+                                setStatus(`Stored! Tx: ${receipt?.hash ?? tx.hash}`);
+                                fetchPendingResults();
+                              } catch (err: any) {
+                                setStatus(err.message || "Finalize failed");
+                              }
+                            }}
+                          >
+                            Finalize on-chain
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
 
