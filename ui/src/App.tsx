@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { BrowserProvider, Contract, JsonRpcProvider } from "ethers";
 import "./App.css";
 import { supabase } from "./lib/supabase";
+import { getDivisions, getDistricts, getConstituencies, getBooths } from "./data/locations";
 
 declare global {
   interface Window {
@@ -39,14 +40,14 @@ type FileRow = {
 };
 
 const ROLE_OPTIONS = [
-  "Pooling Officer",
-  "Magistrate",
-  "DC Office",
-  "Election Commission Office",
-  "Pooling Booth Agent",
-  "Visitor",
+  "Pooling agents",
+  "Presiding officer",
+  "Returning officer",
+  "District Commission Office",
+  "District Election Commission Office",
+  "Election Commission HQ",
 ];
-const WRITE_ROLES = new Set(["Pooling Officer", "Pooling Booth Agent"]);
+const WRITE_ROLES = new Set(["Pooling agents", "Presiding officer"]);
 const ADMIN_EMAIL = import.meta.env.VITE_ADMIN_EMAIL as string | undefined;
 
 function App() {
@@ -86,6 +87,10 @@ function App() {
   const [sessionEmail, setSessionEmail] = useState<string | null>(null);
   const [sessionToken, setSessionToken] = useState<string | null>(null);
   const [userCategory, setUserCategory] = useState<string | null>(null);
+  const [signupDivision, setSignupDivision] = useState("");
+  const [signupDistrict, setSignupDistrict] = useState("");
+  const [signupConstituency, setSignupConstituency] = useState("");
+  const [signupBooth, setSignupBooth] = useState("");
   const [userApproved, setUserApproved] = useState<boolean>(false);
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
@@ -139,6 +144,20 @@ function App() {
         setStatus("Select account category");
         return;
       }
+      // location validation based on role level
+      const lvl = locationLevel(userCategory);
+      if (lvl === "district" && (!signupDivision || !signupDistrict)) {
+        setStatus("Select division and district");
+        return;
+      }
+      if (lvl === "constituency" && (!signupDivision || !signupDistrict || !signupConstituency)) {
+        setStatus("Select division, district, and constituency");
+        return;
+      }
+      if (lvl === "booth" && (!signupDivision || !signupDistrict || !signupConstituency || !signupBooth)) {
+        setStatus("Select division, district, constituency, and polling booth");
+        return;
+      }
       if (!passwordStrong(userPassword)) {
         setStatus("Password too weak (8+ chars, upper, lower, number)");
         return;
@@ -157,6 +176,10 @@ function App() {
           options: {
             data: {
               category: userCategory,
+              division: signupDivision || null,
+              district: signupDistrict || null,
+              constituency: signupConstituency || null,
+              booth: signupBooth || null,
               fullName,
               phone,
               organization,
@@ -193,6 +216,10 @@ function App() {
       const meta = data.session?.user.user_metadata || {};
       setUserCategory(meta.category || null);
       setUserApproved(Boolean(meta.approved));
+      setSignupDivision(meta.division || "");
+      setSignupDistrict(meta.district || "");
+      setSignupConstituency(meta.constituency || "");
+      setSignupBooth(meta.booth || "");
     });
     const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
       setSessionEmail(session?.user.email || null);
@@ -200,6 +227,10 @@ function App() {
       const meta = session?.user.user_metadata || {};
       setUserCategory(meta.category || null);
       setUserApproved(Boolean(meta.approved));
+      setSignupDivision(meta.division || "");
+      setSignupDistrict(meta.district || "");
+      setSignupConstituency(meta.constituency || "");
+      setSignupBooth(meta.booth || "");
     });
     return () => {
       listener?.subscription?.unsubscribe();
@@ -212,6 +243,20 @@ function App() {
 
   const passwordStrong = (pw: string) =>
     pw.length >= 8 && /[a-z]/.test(pw) && /[A-Z]/.test(pw) && /\d/.test(pw);
+
+  const locationLevel = (role: string | null) => {
+    if (!role) return "none";
+    if (role === "Election Commission HQ") return "hq";
+    if (role === "District Commission Office" || role === "District Election Commission Office") return "district";
+    if (role === "Returning officer") return "constituency";
+    if (role === "Pooling agents" || role === "Presiding officer") return "booth";
+    return "none";
+  };
+
+  const level = locationLevel(userCategory);
+  const districts = getDistricts(signupDivision);
+  const constituencies = getConstituencies(signupDivision, signupDistrict);
+  const booths = getBooths(signupConstituency);
 
   const fetchPending = async () => {
     let token = sessionToken;
@@ -493,7 +538,13 @@ function App() {
                 value={userPassword2}
                 onChange={(e) => setUserPassword2(e.target.value)}
               />
-              <select className="auth-input" value={userCategory || ""} onChange={(e) => setUserCategory(e.target.value)}>
+              <select className="auth-input" value={userCategory || ""} onChange={(e) => {
+                setUserCategory(e.target.value);
+                setSignupDivision("");
+                setSignupDistrict("");
+                setSignupConstituency("");
+                setSignupBooth("");
+              }}>
                 <option value="">Select account category</option>
                 {ROLE_OPTIONS.map((r) => (
                   <option key={r} value={r}>
@@ -509,8 +560,79 @@ function App() {
                 value={organization}
                 onChange={(e) => setOrganization(e.target.value)}
               />
+              {["district", "constituency", "booth"].includes(level) && (
+                <select
+                  className="auth-input"
+                  value={signupDivision}
+                  onChange={(e) => {
+                    setSignupDivision(e.target.value);
+                    setSignupDistrict("");
+                    setSignupConstituency("");
+                    setSignupBooth("");
+                  }}
+                >
+                  <option value="">Select division</option>
+                  {getDivisions().map((d) => (
+                    <option key={d.name} value={d.name}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {["district", "constituency", "booth"].includes(level) && (
+                <select
+                  className="auth-input"
+                  value={signupDistrict}
+                  onChange={(e) => {
+                    setSignupDistrict(e.target.value);
+                    setSignupConstituency("");
+                    setSignupBooth("");
+                  }}
+                  disabled={!signupDivision}
+                >
+                  <option value="">Select district</option>
+                  {districts.map((d) => (
+                    <option key={d.name} value={d.name}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {["constituency", "booth"].includes(level) && (
+                <select
+                  className="auth-input"
+                  value={signupConstituency}
+                  onChange={(e) => {
+                    setSignupConstituency(e.target.value);
+                    setSignupBooth("");
+                  }}
+                  disabled={!signupDistrict}
+                >
+                  <option value="">Select constituency</option>
+                  {constituencies.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {["booth"].includes(level) && (
+                <select
+                  className="auth-input"
+                  value={signupBooth}
+                  onChange={(e) => setSignupBooth(e.target.value)}
+                  disabled={!signupConstituency}
+                >
+                  <option value="">Select polling booth</option>
+                  {booths.map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
+              )}
               <p className="muted small">
-                Roles with write permission: Pooling Officer, Pooling Booth Agent. Others get read-only access once approved.
+                Roles with write permission: Pooling agents, Presiding officer. Others get read-only access once approved.
               </p>
             </>
           )}
@@ -961,18 +1083,21 @@ function App() {
                 <button className="btn" onClick={fetchPending} disabled={adminLoading}>
                   {adminLoading ? "Loading..." : "Refresh"}
                 </button>
-                {adminPending.length === 0 && <p className="muted">No pending users.</p>}
-                {adminPending.map((u) => (
-                  <div key={u.id} className="row admin-row">
-                    <div>
-                      <p><strong>{u.email}</strong></p>
-                      <p className="muted small">{u.category}</p>
-                      <p className="muted small">{u.fullName || ""} {u.phone ? `· ${u.phone}` : ""}</p>
-                    </div>
-                    <div className="actions">
-                      <button className="pill ok" onClick={() => decideUser(u.id, true)}>Approve</button>
-                      <button className="pill warn" onClick={() => decideUser(u.id, false)}>Reject</button>
-                    </div>
+            {adminPending.length === 0 && <p className="muted">No pending users.</p>}
+            {adminPending.map((u) => (
+              <div key={u.id} className="row admin-row">
+                <div>
+                  <p><strong>{u.email}</strong></p>
+                  <p className="muted small">{u.category}</p>
+                  <p className="muted small">{u.fullName || ""} {u.phone ? `· ${u.phone}` : ""}</p>
+                  <p className="muted small">
+                    {[u.division, u.district, u.constituency, u.booth].filter(Boolean).join(" › ")}
+                  </p>
+                </div>
+                <div className="actions">
+                  <button className="pill ok" onClick={() => decideUser(u.id, true)}>Approve</button>
+                  <button className="pill warn" onClick={() => decideUser(u.id, false)}>Reject</button>
+                </div>
                   </div>
                 ))}
               </div>
