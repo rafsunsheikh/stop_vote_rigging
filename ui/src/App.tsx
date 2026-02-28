@@ -976,7 +976,8 @@ const [assignedPartyNames, setAssignedPartyNames] = useState<string[]>([]);
     return (
       <div className="page auth-only">
         <div className="auth-center card">
-          <h1>Stop Vote Rigging — Login / Signup</h1>
+          <h1>IntegriVote — Login / Signup</h1>
+          <p className="muted">A Multi-Signature Blockchain Framework for Mitigating Post-Vote Rigging in Paper-Based Electoral Systems.</p>
           <p className="muted">Access is gated by admin approval. Choose your category and sign up.</p>
           <div className="auth-toggle">
             <button className={`pill ${authMode === "signup" ? "active" : ""}`} onClick={() => setAuthMode("signup")}>
@@ -1158,13 +1159,13 @@ const [assignedPartyNames, setAssignedPartyNames] = useState<string[]>([]);
                   <path d="M4 6h16v2H4V6Zm0 5h16v2H4v-2Zm0 5h16v2H4v-2Z" />
                 </svg>
               </button>
-              <div className="brand">Stop Vote Rigging</div>
+              <div className="brand">IntegriVote</div>
               <div className="nav-spacer" />
-              <div className="nav-icons">
-                <div className="icon-wrap" onClick={() => { setUserMenuOpen((o) => !o); setWalletMenuOpen(false); }}>
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                    <path d="M12 12c2.8 0 5-2.2 5-5s-2.2-5-5-5-5 2.2-5 5 2.2 5 5 5Zm0 2c-3.3 0-10 1.7-10 5v3h20v-3c0-3.3-6.7-5-10-5Z" />
-                  </svg>
+            <div className="nav-icons">
+              <div className="icon-wrap" onClick={() => { setUserMenuOpen((o) => !o); setWalletMenuOpen(false); }}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M12 12c2.8 0 5-2.2 5-5s-2.2-5-5-5-5 2.2-5 5 2.2 5 5 5Zm0 2c-3.3 0-10 1.7-10 5v3h20v-3c0-3.3-6.7-5-10-5Z" />
+                </svg>
                   {userMenuOpen && (
                     <div className="dropdown">
                       <p className="label">User</p>
@@ -1212,12 +1213,8 @@ const [assignedPartyNames, setAssignedPartyNames] = useState<string[]>([]);
           </div>
 
           <header className="hero">
-            <p className="eyebrow">PUBLIC & PERMANENT (BASE SEPOLIA)</p>
-            <h1>Stop Vote Rigging — Proof UI</h1>
-            <p className="lede">
-              Store public data + CID on-chain. Content lives on Pinata/IPFS; anyone can verify with the tx hash or
-              record id.
-            </p>
+            <h1>IntegriVote</h1>
+            <p className="subhead">A Multi-Signature Blockchain Framework for Mitigating Post-Vote Rigging in Paper-Based Electoral Systems</p>
           </header>
 
           <section className="panel-area">
