@@ -3,7 +3,7 @@ import { BrowserProvider, Contract, JsonRpcProvider } from "ethers";
 import "./App.css";
 import { supabase } from "./lib/supabase";
 import { getDivisions, getDistricts, getConstituencies, getBooths } from "./data/locations";
-import { fetchRecords, fetchApproved } from "./lib/api";
+import { fetchApproved } from "./lib/api";
 
 declare global {
   interface Window {
@@ -232,6 +232,7 @@ const [assignedPartyNames, setAssignedPartyNames] = useState<string[]>([]);
   };
 
   const preloadMeta = async () => {
+    if (!supabase) return;
     try {
       const { data } = await supabase.auth.getSession();
       const meta = data.session?.user.user_metadata || {};
@@ -1652,7 +1653,7 @@ const [assignedPartyNames, setAssignedPartyNames] = useState<string[]>([]);
                   </select>
                 </div>
                 <div className="filter-row" style={{ justifyContent: "flex-end", display: "flex", gap: "10px" }}>
-                  <button className="pill" onClick={loadRecords}>Search</button>
+                    <button className="pill" onClick={() => loadRecords(true)}>Search</button>
                 </div>
                 <div className="table-card">
                   <div className="table-header">
