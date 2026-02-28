@@ -14,8 +14,20 @@ export type RecordRow = {
   signer?: string;
 };
 
-export async function fetchApproved(opts: { baseUrl: string }) {
-  const res = await fetch(`${opts.baseUrl.replace(/\/$/, "")}/approved`);
+export async function fetchApproved(opts: {
+  baseUrl: string;
+  division?: string;
+  district?: string;
+  constituency?: string;
+  booth?: string;
+}) {
+  const params = new URLSearchParams();
+  if (opts.division) params.set("division", opts.division);
+  if (opts.district) params.set("district", opts.district);
+  if (opts.constituency) params.set("constituency", opts.constituency);
+  if (opts.booth) params.set("booth", opts.booth);
+  const qs = params.toString() ? `?${params.toString()}` : "";
+  const res = await fetch(`${opts.baseUrl.replace(/\/$/, "")}/approved${qs}`);
   if (!res.ok) throw new Error(await res.text());
   const j = await res.json();
   return (j.items || []) as any[];

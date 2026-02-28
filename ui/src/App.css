@@ -467,3 +467,13 @@ textarea {
     display: none;
   }
 }
+
+/* Pie chart summary */
+.pie-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin-top:16px;}
+.pie-card{background:#131a2a;border:1px solid #1f2a3a;border-radius:12px;padding:12px;box-shadow:0 6px 20px rgba(0,0,0,0.15);} 
+.pie-wrap{display:flex;gap:12px;align-items:center;}
+.pie{width:190px;height:190px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:#1f2937;color:#94a3b8;font-size:12px;text-align:center;}
+.legend{display:flex;flex-direction:column;gap:4px;}
+.legend-row{display:flex;align-items:center;gap:6px;font-size:12px;color:#cbd5e1;}
+.legend-row .dot{width:10px;height:10px;border-radius:50%;display:inline-block;}
+

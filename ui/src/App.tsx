@@ -105,12 +105,18 @@ const [allBooth, setAllBooth] = useState("");
 const [allRecords, setAllRecords] = useState<any[]>([]);
 const [filteredRecords, setFilteredRecords] = useState<any[]>([]);
 const [selectedRecord, setSelectedRecord] = useState<any | null>(null);
+const [approvedCache, setApprovedCache] = useState<any[] | null>(null);
+const [recordsLoading, setRecordsLoading] = useState(false);
 const [localRecords, setLocalRecords] = useState<any[]>([]);
 const [selectedLocalRecord, setSelectedLocalRecord] = useState<any | null>(null);
 const [localDivision, setLocalDivision] = useState("");
 const [localDistrict, setLocalDistrict] = useState("");
 const [localConstituency, setLocalConstituency] = useState("");
 const [localBooth, setLocalBooth] = useState("");
+const [summaryDivision, setSummaryDivision] = useState("");
+const [summaryDistrict, setSummaryDistrict] = useState("");
+const [summaryConstituency, setSummaryConstituency] = useState("");
+const [summaryBooth, setSummaryBooth] = useState("");
 const [formDivision, setFormDivision] = useState("");
 const [formDistrict, setFormDistrict] = useState("");
 const [formConstituency, setFormConstituency] = useState("");
@@ -132,6 +138,28 @@ const partyMap = useMemo(() => {
   return m;
 }, [partyList]);
 const [assignedPartyNames, setAssignedPartyNames] = useState<string[]>([]);
+
+  const summaryFiltered = useMemo(() => {
+    const filtered = allRecords.filter((r) => {
+      const divOk = !summaryDivision || r.division === summaryDivision;
+      const distOk = !summaryDistrict || r.district === summaryDistrict;
+      const consOk = !summaryConstituency || r.constituency === summaryConstituency;
+      const boothOk = !summaryBooth || r.booth === summaryBooth;
+      return divOk && distOk && consOk && boothOk;
+    });
+    const totalVoters = filtered.reduce((s, r) => s + (Number(r.totalVoters) || 0), 0);
+    const totalVotes = filtered.reduce((s, r) => s + (Number(r.totalVotes) || 0), 0);
+    const partyTotals = new Map<string, number>();
+    filtered.forEach((r) => {
+      (r.parties || []).forEach((p: any) => {
+        const name = p?.name || "Unknown";
+        const votes = Number(p?.votes) || 0;
+        partyTotals.set(name, (partyTotals.get(name) || 0) + votes);
+      });
+    });
+    const partiesArray = [...partyTotals.entries()].map(([name, votes]) => ({ name, votes }));
+    return { rows: filtered, totalVoters, totalVotes, partiesArray };
+  }, [allRecords, summaryDivision, summaryDistrict, summaryConstituency, summaryBooth]);
   const allowedTabsForRole = (role: string | null) => {
     switch (role) {
       case "Presiding officer":
@@ -478,6 +506,13 @@ const [assignedPartyNames, setAssignedPartyNames] = useState<string[]>([]);
     }
   }, [userCategory, isAdmin, tab]);
 
+  // auto-load approved records once when summary or all records tab is opened and cache is empty
+  useEffect(() => {
+    if ((tab === "summary" || tab === "all") && !approvedCache && !recordsLoading) {
+      loadRecords();
+    }
+  }, [tab, approvedCache, recordsLoading]);
+
   // simple filter for "View All Records" (placeholder data set)
   useEffect(() => {
     const filtered = allRecords.filter((r) => {
@@ -490,7 +525,14 @@ const [assignedPartyNames, setAssignedPartyNames] = useState<string[]>([]);
     setFilteredRecords(filtered);
   }, [allDivision, allDistrict, allConstituency, allBooth, allRecords]);
 
-  const loadRecords = async () => {
+  const loadRecords = async (force = false) => {
+    if (recordsLoading) return;
+    if (approvedCache && !force) {
+      setAllRecords(approvedCache);
+      setStatus("Records loaded (cached)");
+      return;
+    }
+    setRecordsLoading(true);
     setStatus("Loading records...");
     try {
       const base = PIN_BASE.replace(/\/pin$/, "");
@@ -517,14 +559,17 @@ const [assignedPartyNames, setAssignedPartyNames] = useState<string[]>([]);
           totalVoters: payload.totalVoters || "",
           totalVotes,
           parties,
-          cid: r.cid,
-          data: r.data,
-        };
-      });
+        cid: r.cid,
+        data: r.data,
+      };
+    });
       setAllRecords(mapped);
+      setApprovedCache(mapped);
       setStatus("Records loaded");
     } catch (err: any) {
       setStatus(err.message || "Failed to load records");
+    } finally {
+      setRecordsLoading(false);
     }
   };
 
@@ -556,8 +601,20 @@ const [assignedPartyNames, setAssignedPartyNames] = useState<string[]>([]);
     setStatus("Loading local records...");
     try {
       const base = PIN_BASE.replace(/\/pin$/, "");
-      const records = await fetchApproved({ baseUrl: base });
       const scope = getScope();
+      let records: any[] = [];
+      if (approvedCache) {
+        records = approvedCache;
+      } else {
+        records = await fetchApproved({
+          baseUrl: base,
+          division: scope.division || undefined,
+          district: scope.district || undefined,
+          constituency: scope.constituency || undefined,
+          booth: scope.booth || undefined,
+        });
+        setApprovedCache(records);
+      }
       const scoped = records
         .map((r: any) => {
           let payload: any = {};
@@ -1096,12 +1153,18 @@ const [assignedPartyNames, setAssignedPartyNames] = useState<string[]>([]);
         <main className="main">
           <div className="top-bar">
             <nav className="nav">
-              <button className="hamburger" onClick={() => setSidebarOpen((o) => !o)}>?</button>
+              <button className="hamburger" onClick={() => setSidebarOpen((o) => !o)}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M4 6h16v2H4V6Zm0 5h16v2H4v-2Zm0 5h16v2H4v-2Z" />
+                </svg>
+              </button>
               <div className="brand">Stop Vote Rigging</div>
               <div className="nav-spacer" />
               <div className="nav-icons">
                 <div className="icon-wrap" onClick={() => { setUserMenuOpen((o) => !o); setWalletMenuOpen(false); }}>
-                  <span role="img" aria-label="user">??</span>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M12 12c2.8 0 5-2.2 5-5s-2.2-5-5-5-5 2.2-5 5 2.2 5 5 5Zm0 2c-3.3 0-10 1.7-10 5v3h20v-3c0-3.3-6.7-5-10-5Z" />
+                  </svg>
                   {userMenuOpen && (
                     <div className="dropdown">
                       <p className="label">User</p>
@@ -1128,7 +1191,9 @@ const [assignedPartyNames, setAssignedPartyNames] = useState<string[]>([]);
                   )}
                 </div>
                 <div className="icon-wrap" onClick={() => { setWalletMenuOpen((o) => !o); setUserMenuOpen(false); }}>
-                  <span role="img" aria-label="wallet">??</span>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M20 7V5a2 2 0 0 0-2-2H4C2.9 3 2 3.9 2 5v14c0 1.1.9 2 2 2h16a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2Zm-2-2v2H4V5h14Zm2 12H4V9h16v8Zm-3-4.5a1.5 1.5 0 1 1-3 0a1.5 1.5 0 0 1 3 0Z" />
+                  </svg>
                   {walletMenuOpen && (
                     <div className="dropdown">
                       <p className="label">Wallet</p>
@@ -1503,9 +1568,7 @@ const [assignedPartyNames, setAssignedPartyNames] = useState<string[]>([]);
                   </select>
                 </div>
                 <div className="filter-row" style={{ justifyContent: "flex-end", display: "flex", gap: "10px" }}>
-                  <button className="pill" onClick={loadLocalRecords}>
-                    ðŸ” Search
-                  </button>
+                  <button className="pill" onClick={loadLocalRecords}>Search</button>
                 </div>
                     </>
                   );
@@ -1592,9 +1655,7 @@ const [assignedPartyNames, setAssignedPartyNames] = useState<string[]>([]);
                   </select>
                 </div>
                 <div className="filter-row" style={{ justifyContent: "flex-end", display: "flex", gap: "10px" }}>
-                  <button className="pill" onClick={loadRecords}>
-                    ðŸ” Search
-                  </button>
+                  <button className="pill" onClick={loadRecords}>Search</button>
                 </div>
                 <div className="table-card">
                   <div className="table-header">
@@ -1652,7 +1713,115 @@ const [assignedPartyNames, setAssignedPartyNames] = useState<string[]>([]);
             {tab === "summary" && (
               <div className="card single">
                 <h2>Result Summary</h2>
-                <p className="muted">Aggregated summary view. (Feature placeholder)</p>
+                <p className="muted small">Filter by location to update the charts; defaults to nationwide totals.</p>
+
+                <div className="form-grid" style={{ gridTemplateColumns: "repeat(5, minmax(0, 1fr))" }}>
+                  <div>
+                    <label className="label">Division</label>
+                    <select value={summaryDivision} onChange={(e) => { setSummaryDivision(e.target.value); setSummaryDistrict(""); setSummaryConstituency(""); setSummaryBooth(""); }}>
+                      <option value="">Any Division</option>
+                      {getDivisions().map((d) => (
+                        <option key={d.name} value={d.name}>{d.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="label">District</label>
+                    <select value={summaryDistrict} onChange={(e) => { setSummaryDistrict(e.target.value); setSummaryConstituency(""); setSummaryBooth(""); }} disabled={!summaryDivision}>
+                      <option value="">Any District</option>
+                      {getDistricts(summaryDivision).map((d) => (
+                        <option key={d.name} value={d.name}>{d.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="label">Constituency</label>
+                    <select value={summaryConstituency} onChange={(e) => { setSummaryConstituency(e.target.value); setSummaryBooth(""); }} disabled={!summaryDistrict}>
+                      <option value="">Any Constituency</option>
+                      {getConstituencies(summaryDivision, summaryDistrict).map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="label">Booth</label>
+                    <select value={summaryBooth} onChange={(e) => setSummaryBooth(e.target.value)} disabled={!summaryConstituency}>
+                      <option value="">Any Booth</option>
+                      {getBooths(summaryConstituency).map((b) => (
+                        <option key={b} value={b}>{b}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "flex-end" }}>
+                    <button className="btn" onClick={() => setStatus("Summary filters applied")}>Filter</button>
+                  </div>
+                </div>
+
+                {(() => {
+                  const { totalVoters, totalVotes, partiesArray } = summaryFiltered;
+                  const makePieStyle = (slices: { label: string; value: number }[]) => {
+                    const total = slices.reduce((s, x) => s + x.value, 0);
+                    if (total <= 0) return {};
+                    const colors = ["#4ade80", "#60a5fa", "#f59e0b", "#f87171", "#a78bfa", "#34d399", "#38bdf8", "#fb7185"];
+                    let current = 0;
+                    const parts: string[] = [];
+                    slices.forEach((s, idx) => {
+                      const deg = (s.value / total) * 360;
+                      const start = current;
+                      const end = current + deg;
+                      parts.push(`${colors[idx % colors.length]} ${start}deg ${end}deg`);
+                      current += deg;
+                    });
+                    return { background: `conic-gradient(${parts.join(", ")})` };
+                  };
+
+                  const pie1Slices = [
+                    { label: "Votes Cast", value: totalVotes },
+                    { label: "Not Cast", value: Math.max(totalVoters - totalVotes, 0) },
+                  ];
+                  const pie2Slices = partiesArray.map((p) => ({ label: p.name, value: p.votes || 0 }));
+                  const pie3Slices = pie2Slices; // same data; different title
+
+                  const Pie = ({ title, slices, showPercent }: { title: string; slices: { label: string; value: number }[]; showPercent?: boolean }) => {
+                    const total = slices.reduce((s, x) => s + x.value, 0);
+                    return (
+                      <div className="pie-card">
+                        <p className="label">{title}</p>
+                        <div className="pie-wrap">
+                          <div className="pie" style={makePieStyle(slices)}>
+                            {total === 0 && <span className="muted small">No data</span>}
+                          </div>
+                          <div className="legend">
+                            {slices.map((s, idx) => {
+                              const colors = ["#4ade80", "#60a5fa", "#f59e0b", "#f87171", "#a78bfa", "#34d399", "#38bdf8", "#fb7185"];
+                              return (
+                                <div className="legend-row" key={`${title}-${s.label}-${idx}`}>
+                                  <span className="dot" style={{ background: colors[idx % colors.length] }} />
+                                  <span>{s.label}</span>
+                                  <span className="mono">
+                                    {showPercent
+                                      ? total > 0
+                                        ? `${((s.value / total) * 100).toFixed(1)}%`
+                                        : "0%"
+                                      : s.value}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  };
+
+                  return (
+                    <div className="pie-grid">
+                      <Pie title="Total Voters vs Votes Cast" slices={pie1Slices} showPercent />
+                      <Pie title="Vote Share by Party (%)" slices={pie2Slices} showPercent />
+                      <Pie title="Total Votes by Party" slices={pie3Slices} />
+                    </div>
+                  );
+                })()}
               </div>
             )}
 
