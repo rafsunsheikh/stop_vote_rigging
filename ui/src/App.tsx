@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { BrowserProvider, Contract, JsonRpcProvider } from "ethers";
 import "./App.css";
 import { supabase } from "./lib/supabase";
+import { getDivisions, getDistricts, getConstituencies, getBooths } from "./data/locations";
 
 declare global {
   interface Window {
@@ -13,7 +14,11 @@ const CONTRACT_ADDRESS = import.meta.env.VITE_CONTRACT_ADDRESS as string | undef
 const RPC_URL =
   (import.meta.env.VITE_BASE_SEPOLIA_RPC_URL as string | undefined) ||
   (import.meta.env.VITE_RPC_URL as string | undefined);
-const PIN_SERVER = import.meta.env.VITE_PIN_SERVER_URL || "/api/pin";
+// Pin server base (set VITE_PIN_SERVER_URL to host or host + /api).
+const PIN_BASE = import.meta.env.VITE_PIN_SERVER_URL || "/api";
+const PIN_FILE_URL = PIN_BASE.endsWith("/pin") ? PIN_BASE : `${PIN_BASE}/pin`;
+const ADMIN_BASE = PIN_BASE.replace(/\/pin$/, "") + "/admin";
+const PENDING_BASE = PIN_BASE.replace(/\/pin$/, "") + "/pending";
 
 const ABI = [
   "function storeRecord(string data, string cid) external returns (uint256)",
@@ -36,14 +41,14 @@ type FileRow = {
 };
 
 const ROLE_OPTIONS = [
-  "Pooling Officer",
-  "Magistrate",
-  "DC Office",
-  "Election Commission Office",
-  "Pooling Booth Agent",
-  "Visitor",
+  "Pooling agents",
+  "Presiding officer",
+  "Returning officer",
+  "District Commission Office",
+  "District Election Commission Office",
+  "Election Commission HQ",
 ];
-const WRITE_ROLES = new Set(["Pooling Officer", "Pooling Booth Agent"]);
+const WRITE_ROLES = new Set(["Pooling agents", "Presiding officer"]);
 const ADMIN_EMAIL = import.meta.env.VITE_ADMIN_EMAIL as string | undefined;
 
 function App() {
@@ -72,7 +77,7 @@ function App() {
   const [lastTx, setLastTx] = useState<string | null>(null);
   const [lastRecord, setLastRecord] = useState<{ id: string; data: string; cid: string } | null>(null);
   const [uploading, setUploading] = useState(false);
-  const [tab, setTab] = useState<"upload" | "add" | "verify" | "view" | "admin">("upload");
+  const [tab, setTab] = useState<"upload" | "add" | "pending" | "verify" | "view" | "admin">("upload");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [viewTx, setViewTx] = useState("");
   const [viewResult, setViewResult] = useState<RecordView | null>(null);
@@ -83,12 +88,22 @@ function App() {
   const [sessionEmail, setSessionEmail] = useState<string | null>(null);
   const [sessionToken, setSessionToken] = useState<string | null>(null);
   const [userCategory, setUserCategory] = useState<string | null>(null);
+  const [signupDivision, setSignupDivision] = useState("");
+  const [signupDistrict, setSignupDistrict] = useState("");
+  const [signupConstituency, setSignupConstituency] = useState("");
+  const [signupBooth, setSignupBooth] = useState("");
   const [userApproved, setUserApproved] = useState<boolean>(false);
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [organization, setOrganization] = useState("");
   const [adminPending, setAdminPending] = useState<any[]>([]);
   const [adminLoading, setAdminLoading] = useState(false);
+  const [pendingResults, setPendingResults] = useState<any[]>([]);
+  const [pendingLoading, setPendingLoading] = useState(false);
+  const [expectedAgents, setExpectedAgents] = useState("1");
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [walletMenuOpen, setWalletMenuOpen] = useState(false);
 
   const rpcProvider = useMemo(() => {
     if (!RPC_URL) return null;
@@ -136,6 +151,20 @@ function App() {
         setStatus("Select account category");
         return;
       }
+      // location validation based on role level
+      const lvl = locationLevel(userCategory);
+      if (lvl === "district" && (!signupDivision || !signupDistrict)) {
+        setStatus("Select division and district");
+        return;
+      }
+      if (lvl === "constituency" && (!signupDivision || !signupDistrict || !signupConstituency)) {
+        setStatus("Select division, district, and constituency");
+        return;
+      }
+      if (lvl === "booth" && (!signupDivision || !signupDistrict || !signupConstituency || !signupBooth)) {
+        setStatus("Select division, district, constituency, and polling booth");
+        return;
+      }
       if (!passwordStrong(userPassword)) {
         setStatus("Password too weak (8+ chars, upper, lower, number)");
         return;
@@ -154,6 +183,10 @@ function App() {
           options: {
             data: {
               category: userCategory,
+              division: signupDivision || null,
+              district: signupDistrict || null,
+              constituency: signupConstituency || null,
+              booth: signupBooth || null,
               fullName,
               phone,
               organization,
@@ -190,6 +223,10 @@ function App() {
       const meta = data.session?.user.user_metadata || {};
       setUserCategory(meta.category || null);
       setUserApproved(Boolean(meta.approved));
+      setSignupDivision(meta.division || "");
+      setSignupDistrict(meta.district || "");
+      setSignupConstituency(meta.constituency || "");
+      setSignupBooth(meta.booth || "");
     });
     const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
       setSessionEmail(session?.user.email || null);
@@ -197,24 +234,57 @@ function App() {
       const meta = session?.user.user_metadata || {};
       setUserCategory(meta.category || null);
       setUserApproved(Boolean(meta.approved));
+      setSignupDivision(meta.division || "");
+      setSignupDistrict(meta.district || "");
+      setSignupConstituency(meta.constituency || "");
+      setSignupBooth(meta.booth || "");
     });
     return () => {
       listener?.subscription?.unsubscribe();
     };
   }, []);
 
-  const canWrite = !!sessionEmail && userApproved && userCategory && WRITE_ROLES.has(userCategory);
-  const isAdmin = !!sessionEmail && ADMIN_EMAIL && sessionEmail === ADMIN_EMAIL;
+  const isAdmin = !!sessionEmail && ADMIN_EMAIL && sessionEmail.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+  const effectiveApproved = userApproved || isAdmin;
+  const canWrite = !!sessionEmail && effectiveApproved && userCategory && WRITE_ROLES.has(userCategory);
 
   const passwordStrong = (pw: string) =>
     pw.length >= 8 && /[a-z]/.test(pw) && /[A-Z]/.test(pw) && /\d/.test(pw);
 
+  const locationLevel = (role: string | null) => {
+    if (!role) return "none";
+    if (role === "Election Commission HQ") return "hq";
+    if (role === "District Commission Office" || role === "District Election Commission Office") return "district";
+    if (role === "Returning officer") return "constituency";
+    if (role === "Pooling agents" || role === "Presiding officer") return "booth";
+    return "none";
+  };
+
+  const level = locationLevel(userCategory);
+  const districts = getDistricts(signupDivision);
+  const constituencies = getConstituencies(signupDivision, signupDistrict);
+  const booths = getBooths(signupConstituency);
+
   const fetchPending = async () => {
-    if (!sessionToken) return;
+    let token = sessionToken;
+    if (!token && supabase) {
+      const { data } = await supabase.auth.getSession();
+      token = data.session?.access_token || null;
+      if (token) {
+        setSessionToken(token);
+        const meta = data.session?.user.user_metadata || {};
+        setUserCategory(meta.category || null);
+        setUserApproved(Boolean(meta.approved));
+      }
+    }
+    if (!token) {
+      setStatus("Missing admin session token; please sign in again.");
+      return;
+    }
     setAdminLoading(true);
     try {
-      const res = await fetch(`${PIN_SERVER}/admin/pending-users`, {
-        headers: { Authorization: `Bearer ${sessionToken}` },
+      const res = await fetch(`${ADMIN_BASE}/pending-users`, {
+        headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) throw new Error(await res.text());
       const json = await res.json();
@@ -228,13 +298,22 @@ function App() {
   };
 
   const decideUser = async (userId: string, approve: boolean) => {
-    if (!sessionToken) return;
+    let token = sessionToken;
+    if (!token && supabase) {
+      const { data } = await supabase.auth.getSession();
+      token = data.session?.access_token || null;
+      if (token) setSessionToken(token);
+    }
+    if (!token) {
+      setStatus("Missing admin session token; please sign in again.");
+      return;
+    }
     setStatus(approve ? "Approving..." : "Rejecting...");
     try {
-      const res = await fetch(`${PIN_SERVER}/admin/approve`, {
+      const res = await fetch(`${ADMIN_BASE}/approve`, {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${sessionToken}`,
+          Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({ userId, approve }),
@@ -272,7 +351,7 @@ function App() {
     try {
       const form = new FormData();
       form.append("file", file);
-      const res = await fetch(PIN_SERVER, { method: "POST", body: form });
+      const res = await fetch(PIN_FILE_URL, { method: "POST", body: form });
       if (!res.ok) {
         const txt = await res.text();
         throw new Error(txt);
@@ -299,16 +378,8 @@ function App() {
       setStatus("You do not have write permission.");
       return;
     }
-    if (!CONTRACT_ADDRESS || !RPC_URL) {
-      setStatus("Set CONTRACT_ADDRESS and RPC in .env");
-      return;
-    }
     if (!cidInput) {
       setStatus("Provide CID (upload file first or paste CID)");
-      return;
-    }
-    if (!window.ethereum) {
-      setStatus("No wallet detected");
       return;
     }
     // Validate required fields (1-6)
@@ -332,41 +403,67 @@ function App() {
       return;
     }
     const dataString = JSON.stringify(payload);
-    setStatus("Sending transaction...");
+    // Presiding officer -> create pending; others cannot submit here.
+    if (userCategory !== "Presiding officer") {
+      setStatus("Only Presiding officers can submit results. Pooling agents should sign in Pending tab.");
+      return;
+    }
+    let token = sessionToken;
+    if (!token && supabase) {
+      const { data } = await supabase.auth.getSession();
+      token = data.session?.access_token || null;
+    }
+    if (!token) {
+      setStatus("Missing session token; re-login.");
+      return;
+    }
+    const expected = Number(expectedAgents);
+    if (!Number.isFinite(expected) || expected <= 0) {
+      setStatus("Expected agents must be a positive number.");
+      return;
+    }
+    setStatus("Creating pending result...");
     try {
-      const provider = new BrowserProvider(window.ethereum);
-      const signer = await provider.getSigner();
-      const contract = new Contract(CONTRACT_ADDRESS, ABI, signer);
-      const tx = await contract.storeRecord(dataString, cidInput);
-      const receipt = await tx.wait();
-      let parsed: any = null;
-      try {
-        const iface = contract.interface;
-        parsed = receipt?.logs
-          ?.map((log: any) => {
-            try {
-              return iface.parseLog(log);
-            } catch {
-              return null;
-            }
-          })
-          .find((p: any) => p && p.name === "RecordStored");
-      } catch {
-        /* ignore */
-      }
-      setLastTx(receipt?.hash ?? tx.hash);
-      const storedData = parsed ? (parsed.args.data as string) : dataString;
-      const storedCid = parsed ? (parsed.args.cid as string) : cidInput;
-      setLastRecord({
-        id: parsed ? parsed.args.id.toString() : "-",
-        data: storedData,
-        cid: storedCid,
+      const res = await fetch(`${PENDING_BASE}`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          data: dataString,
+          cid: cidInput,
+          expectedAgents: expected,
+        }),
       });
-      setStatus(`Stored! Tx: ${receipt?.hash ?? tx.hash}`);
+      if (!res.ok) throw new Error(await res.text());
+      setStatus(`Pending created. Await ${expected} agent signatures.`);
+      fetchPendingResults();
     } catch (err: any) {
-      setStatus(err?.message ?? "Failed to add record");
-      setLastTx(null);
-      setLastRecord(null);
+      setStatus(err.message || "Failed to create pending");
+    }
+  };
+
+  const fetchPendingResults = async () => {
+    let token = sessionToken;
+    if (!token && supabase) {
+      const { data } = await supabase.auth.getSession();
+      token = data.session?.access_token || null;
+    }
+    if (!token) return;
+    setPendingLoading(true);
+    try {
+      const res = await fetch(`${PENDING_BASE}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const json = await res.json();
+      setPendingResults(json.items || []);
+      setStatus("Loaded pending results");
+    } catch (err: any) {
+      setStatus(err.message || "Failed to load pending results");
+    } finally {
+      setPendingLoading(false);
     }
   };
 
@@ -435,7 +532,7 @@ function App() {
   );
 
   // ---- Auth-only landing ----
-  if (!sessionEmail || !userApproved) {
+  if (!sessionEmail || (!effectiveApproved)) {
     return (
       <div className="page auth-only">
         <div className="auth-center card">
@@ -466,7 +563,13 @@ function App() {
                 value={userPassword2}
                 onChange={(e) => setUserPassword2(e.target.value)}
               />
-              <select className="auth-input" value={userCategory || ""} onChange={(e) => setUserCategory(e.target.value)}>
+              <select className="auth-input" value={userCategory || ""} onChange={(e) => {
+                setUserCategory(e.target.value);
+                setSignupDivision("");
+                setSignupDistrict("");
+                setSignupConstituency("");
+                setSignupBooth("");
+              }}>
                 <option value="">Select account category</option>
                 {ROLE_OPTIONS.map((r) => (
                   <option key={r} value={r}>
@@ -482,8 +585,79 @@ function App() {
                 value={organization}
                 onChange={(e) => setOrganization(e.target.value)}
               />
+              {["district", "constituency", "booth"].includes(level) && (
+                <select
+                  className="auth-input"
+                  value={signupDivision}
+                  onChange={(e) => {
+                    setSignupDivision(e.target.value);
+                    setSignupDistrict("");
+                    setSignupConstituency("");
+                    setSignupBooth("");
+                  }}
+                >
+                  <option value="">Select division</option>
+                  {getDivisions().map((d) => (
+                    <option key={d.name} value={d.name}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {["district", "constituency", "booth"].includes(level) && (
+                <select
+                  className="auth-input"
+                  value={signupDistrict}
+                  onChange={(e) => {
+                    setSignupDistrict(e.target.value);
+                    setSignupConstituency("");
+                    setSignupBooth("");
+                  }}
+                  disabled={!signupDivision}
+                >
+                  <option value="">Select district</option>
+                  {districts.map((d) => (
+                    <option key={d.name} value={d.name}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {["constituency", "booth"].includes(level) && (
+                <select
+                  className="auth-input"
+                  value={signupConstituency}
+                  onChange={(e) => {
+                    setSignupConstituency(e.target.value);
+                    setSignupBooth("");
+                  }}
+                  disabled={!signupDistrict}
+                >
+                  <option value="">Select constituency</option>
+                  {constituencies.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {["booth"].includes(level) && (
+                <select
+                  className="auth-input"
+                  value={signupBooth}
+                  onChange={(e) => setSignupBooth(e.target.value)}
+                  disabled={!signupConstituency}
+                >
+                  <option value="">Select polling booth</option>
+                  {booths.map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
+              )}
               <p className="muted small">
-                Roles with write permission: Pooling Officer, Pooling Booth Agent. Others get read-only access once approved.
+                Roles with write permission: Pooling agents, Presiding officer. Others get read-only access once approved.
               </p>
             </>
           )}
@@ -491,7 +665,7 @@ function App() {
             {authMode === "signup" ? "Create account" : "Sign in"}
           </button>
           <p className="status-line">
-            Status: {status} {userApproved ? "" : "(waiting for approval)"}
+            Status: {status} {effectiveApproved ? "" : "(waiting for approval)"}
           </p>
         </div>
       </div>
@@ -500,128 +674,77 @@ function App() {
 
   return (
     <div className="page">
-      <div className="layout">
-        <aside className="sidebar">
+      <div className="layout" style={{ gridTemplateColumns: sidebarOpen ? "260px 1fr" : "1fr" }}>
+        <aside className={`sidebar ${sidebarOpen ? "open" : "collapsed"}`}>
           <div className="sidebar-title">Workspace</div>
+          <div className="sidebar-section">Nav</div>
+          <button className={`side-btn ${tab === "upload" ? "active" : ""}`} onClick={() => { setTab("upload"); setSidebarOpen(false);} }>Upload File</button>
+          {canWrite && <button className={`side-btn ${tab === "add" ? "active" : ""}`} onClick={() => { setTab("add"); setSidebarOpen(false);} }>Add Record</button>}
+          <button className={`side-btn ${tab === "pending" ? "active" : ""}`} onClick={() => { fetchPendingResults(); setTab("pending"); setSidebarOpen(false);} }>Pending</button>
+          <button className={`side-btn ${tab === "verify" ? "active" : ""}`} onClick={() => { setTab("verify"); setSidebarOpen(false);} }>Verify Record</button>
+          <button className={`side-btn ${tab === "view" ? "active" : ""}`} onClick={() => { setTab("view"); setSidebarOpen(false);} }>View by Tx</button>
+          {isAdmin && <button className={`side-btn ${tab === "admin" ? "active" : ""}`} onClick={() => { fetchPending(); setTab("admin"); setSidebarOpen(false);} }>Admin</button>}
           <div className="sidebar-section">Account</div>
-          <div className="card auth-card">
-            {sessionEmail ? (
-              <>
-                <p className="muted small">Signed in as</p>
-                <p className="eyebrow">{sessionEmail}</p>
-                <button
-                  className="btn"
-                  onClick={async () => {
-                    await supabase?.auth.signOut();
-                    setSessionEmail(null);
-                    setStatus("Signed out");
-                  }}
-                >
-                  Sign out
-                </button>
-              </>
-            ) : (
-              <>
-                <div className="auth-toggle">
-                  <button
-                    className={`pill ${authMode === "signup" ? "active" : ""}`}
-                    onClick={() => setAuthMode("signup")}
-                  >
-                    Sign Up
-                  </button>
-                  <button
-                    className={`pill ${authMode === "signin" ? "active" : ""}`}
-                    onClick={() => setAuthMode("signin")}
-                  >
-                    Sign In
-                  </button>
-                </div>
-                <input
-                  className="auth-input"
-                  placeholder="Email"
-                  value={userEmail}
-                  onChange={(e) => setUserEmail(e.target.value)}
-                />
-                <input
-                  className="auth-input"
-                  type="password"
-                  placeholder="Password"
-                  value={userPassword}
-                  onChange={(e) => setUserPassword(e.target.value)}
-                />
-                <button className="btn" onClick={handleAuth}>
-                  {authMode === "signup" ? "Create account" : "Sign in"}
-                </button>
-              </>
-            )}
-          </div>
-          <div className="sidebar-section">IPFS</div>
-          <button className="side-btn active">Files</button>
-          <button className="side-btn">Groups</button>
-          <button className="side-btn">Gateways</button>
-          <button className="side-btn">Analytics</button>
-          <div className="sidebar-section">Developer</div>
-          <button className="side-btn">API Keys</button>
-          <button className="side-btn">Webhooks</button>
-          <button className="side-btn">Access Controls</button>
+          {sessionEmail ? (
+            <>
+              <p className="muted small">{sessionEmail}</p>
+              <button
+                className="btn"
+                onClick={async () => {
+                  await supabase?.auth.signOut();
+                  setSessionEmail(null);
+                  setStatus("Signed out");
+                }}
+              >
+                Sign out
+              </button>
+            </>
+          ) : (
+            <p className="muted small">Sign in from header</p>
+          )}
         </aside>
 
         <main className="main">
           <div className="top-bar">
             <nav className="nav">
+              <button className="hamburger" onClick={() => setSidebarOpen((o) => !o)}>☰</button>
               <div className="brand">Stop Vote Rigging</div>
-              <div className="nav-actions">
-                {canWrite && (
-                  <>
-                    <button
-                      className={`tab ${tab === "upload" ? "active" : ""}`}
-                      onClick={() => setTab("upload")}
-                    >
-                      Upload File
-                    </button>
-                    <button
-                      className={`tab ${tab === "add" ? "active" : ""}`}
-                      onClick={() => setTab("add")}
-                    >
-                      Add Record
-                    </button>
-                  </>
-                )}
-                <button
-                  className={`tab ${tab === "verify" ? "active" : ""}`}
-                  onClick={() => setTab("verify")}
-                >
-                  Verify Record
-                </button>
-                <button
-                  className={`tab ${tab === "view" ? "active" : ""}`}
-                  onClick={() => setTab("view")}
-                >
-                  View by Tx
-                </button>
-                {isAdmin && (
-                  <button
-                    className={`tab ${tab === "admin" ? "active" : ""}`}
-                    onClick={() => {
-                      setTab("admin");
-                      fetchPending();
-                    }}
-                  >
-                    Admin
-                  </button>
-                )}
+              <div className="nav-spacer" />
+              <div className="nav-icons">
+                <div className="icon-wrap" onClick={() => setUserMenuOpen((o) => !o)}>
+                  👤
+                  {userMenuOpen && (
+                    <div className="dropdown">
+                      <p className="muted small">{sessionEmail || "Not signed in"}</p>
+                      {sessionEmail ? (
+                        <button className="pill" onClick={async () => { await supabase?.auth.signOut(); setSessionEmail(null); setUserMenuOpen(false); }}>
+                          Sign out
+                        </button>
+                      ) : (
+                        <button className="pill" onClick={() => { setAuthMode("signin"); setUserMenuOpen(false); }}>
+                          Sign in
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+                <div className="icon-wrap" onClick={() => setWalletMenuOpen((o) => !o)}>
+                  💼
+                  {walletMenuOpen && (
+                    <div className="dropdown">
+                      <p className="label">Wallet</p>
+                      <button className="btn" onClick={connectWallet}>
+                        {account ? `Connected: ${account.slice(0, 6)}…${account.slice(-4)}` : "Connect Wallet"}
+                      </button>
+                      <p className="muted">Contract: {CONTRACT_ADDRESS ?? "set CONTRACT_ADDRESS"}</p>
+                      {networkOk === true && <p className="ok small">Network: Base Sepolia</p>}
+                      {networkOk === false && <p className="warn small">Wrong network: switch to Base Sepolia (84532)</p>}
+                      {networkOk === null && <p className="muted small">Network: unknown</p>}
+                    </div>
+                  )}
+                </div>
               </div>
             </nav>
-            <div className="wallet-float">
-              <p className="label">Wallet</p>
-              <button className="btn" onClick={connectWallet}>
-                {account ? `Connected: ${account.slice(0, 6)}…${account.slice(-4)}` : "Connect Wallet"}
-              </button>
-              <p className="muted">Contract: {CONTRACT_ADDRESS ?? "set CONTRACT_ADDRESS"}</p>
-              {networkOk === true && <p className="ok small">Network: Base Sepolia</p>}
-              {networkOk === false && <p className="warn small">Wrong network: switch to Base Sepolia (84532)</p>}
-              {networkOk === null && <p className="muted small">Network: unknown</p>}
-            </div>
           </div>
 
           <header className="hero">
@@ -732,7 +855,7 @@ function App() {
               </div>
             )}
 
-            {tab === "add" && (
+            {tab === "add" && canWrite && (
           <div className="card single">
             <h2>Add Record</h2>
             <div className="form-grid">
@@ -795,8 +918,19 @@ function App() {
               onChange={(e) => setCidInput(e.target.value)}
               placeholder="bafy..."
             />
+            {userCategory === "Presiding officer" && (
+              <>
+                <label className="label">Expected pooling agents to sign</label>
+                <input
+                  value={expectedAgents}
+                  onChange={(e) => setExpectedAgents(e.target.value)}
+                  placeholder="e.g., 2"
+                />
+                <p className="hint">Result will stay pending until this many agents sign it.</p>
+              </>
+            )}
             <button className="btn primary" onClick={handleAdd}>
-              Store data + CID on-chain
+              {userCategory === "Presiding officer" ? "Submit pending result" : "Submit"}
                 </button>
                 <p className="hint">Warning: data is public and immutable.</p>
                 {lastRecord && (
@@ -815,6 +949,125 @@ function App() {
                     )}
                   </div>
                 )}
+              </div>
+            )}
+
+            {tab === "pending" && (
+              <div className="card single">
+                <h2>Pending results</h2>
+                <button className="btn" onClick={fetchPendingResults} disabled={pendingLoading}>
+                  {pendingLoading ? "Loading..." : "Refresh"}
+                </button>
+                {pendingResults.length === 0 && <p className="muted">No pending entries.</p>}
+                {pendingResults.map((p) => {
+                  const signed = p.signed_agents?.length || 0;
+                  const expected = p.expected_agents || 0;
+                  const canSign =
+                    userCategory === "Pooling agents" &&
+                    signupBooth &&
+                    p.booth === signupBooth &&
+                    !(p.signed_agents || []).includes(sessionEmail);
+                  const canFinalize =
+                    userCategory === "Presiding officer" &&
+                    p.presiding_email === sessionEmail &&
+                    signed >= expected &&
+                    !p.tx_hash;
+                  return (
+                    <div key={p.id} className="row pending-row">
+                      <div className="col">
+                        <p><strong>Booth:</strong> {p.booth}</p>
+                        <p className="muted small">{[p.division, p.district, p.constituency].filter(Boolean).join(" › ")}</p>
+                        <p><strong>CID:</strong> {p.cid}</p>
+                        <p><strong>Progress:</strong> {signed}/{expected} signatures</p>
+                        {p.tx_hash && (
+                          <p><strong>Tx:</strong> <a target="_blank" rel="noreferrer" href={`https://sepolia.basescan.org/tx/${p.tx_hash}`}>{p.tx_hash}</a></p>
+                        )}
+                      </div>
+                      <div className="actions">
+                        {canSign && (
+                          <button
+                            className="pill ok"
+                            onClick={async () => {
+                              let token = sessionToken;
+                              if (!token && supabase) {
+                                const { data } = await supabase.auth.getSession();
+                                token = data.session?.access_token || null;
+                              }
+                              if (!token) {
+                                setStatus("Missing session token; re-login.");
+                                return;
+                              }
+                              setStatus("Signing pending result...");
+                              try {
+                                const res = await fetch(`${PENDING_BASE}/sign`, {
+                                  method: "POST",
+                                  headers: {
+                                    Authorization: `Bearer ${token}`,
+                                    "Content-Type": "application/json",
+                                  },
+                                  body: JSON.stringify({ id: p.id }),
+                                });
+                                if (!res.ok) throw new Error(await res.text());
+                                setStatus("Signed.");
+                                fetchPendingResults();
+                              } catch (err: any) {
+                                setStatus(err.message || "Failed to sign");
+                              }
+                            }}
+                          >
+                            Sign
+                          </button>
+                        )}
+                        {canFinalize && (
+                          <button
+                            className="pill ok"
+                            onClick={async () => {
+                              if (!CONTRACT_ADDRESS || !RPC_URL) {
+                                setStatus("Set CONTRACT_ADDRESS and RPC in .env");
+                                return;
+                              }
+                              if (!window.ethereum) {
+                                setStatus("No wallet detected");
+                                return;
+                              }
+                              setStatus("Finalizing on-chain...");
+                              try {
+                                const provider = new BrowserProvider(window.ethereum);
+                                const signer = await provider.getSigner();
+                                const contract = new Contract(CONTRACT_ADDRESS, ABI, signer);
+                        const tx = await contract.storeRecord(p.data, p.cid);
+                        const receipt = await tx.wait();
+                        setLastTx(receipt?.hash ?? tx.hash);
+                        setLastRecord({ id: "-", data: p.data, cid: p.cid });
+                        let token = sessionToken;
+                                if (!token && supabase) {
+                                  const { data } = await supabase.auth.getSession();
+                                  token = data.session?.access_token || null;
+                                }
+                                if (token) {
+                                  await fetch(`${PENDING_BASE}/finalize`, {
+                                    method: "POST",
+                                    headers: {
+                                      Authorization: `Bearer ${token}`,
+                                      "Content-Type": "application/json",
+                                    },
+                                    body: JSON.stringify({ id: p.id, txHash: receipt?.hash ?? tx.hash }),
+                                  });
+                                }
+                                setStatus(`Stored! Tx: ${receipt?.hash ?? tx.hash}`);
+                                fetchPendingResults();
+                              } catch (err: any) {
+                                setStatus(err.message || "Finalize failed");
+                              }
+                            }}
+                          >
+                            Finalize on-chain
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
 
@@ -934,18 +1187,21 @@ function App() {
                 <button className="btn" onClick={fetchPending} disabled={adminLoading}>
                   {adminLoading ? "Loading..." : "Refresh"}
                 </button>
-                {adminPending.length === 0 && <p className="muted">No pending users.</p>}
-                {adminPending.map((u) => (
-                  <div key={u.id} className="row admin-row">
-                    <div>
-                      <p><strong>{u.email}</strong></p>
-                      <p className="muted small">{u.category}</p>
-                      <p className="muted small">{u.fullName || ""} {u.phone ? `· ${u.phone}` : ""}</p>
-                    </div>
-                    <div className="actions">
-                      <button className="pill ok" onClick={() => decideUser(u.id, true)}>Approve</button>
-                      <button className="pill warn" onClick={() => decideUser(u.id, false)}>Reject</button>
-                    </div>
+            {adminPending.length === 0 && <p className="muted">No pending users.</p>}
+            {adminPending.map((u) => (
+              <div key={u.id} className="row admin-row">
+                <div>
+                  <p><strong>{u.email}</strong></p>
+                  <p className="muted small">{u.category}</p>
+                  <p className="muted small">{u.fullName || ""} {u.phone ? `· ${u.phone}` : ""}</p>
+                  <p className="muted small">
+                    {[u.division, u.district, u.constituency, u.booth].filter(Boolean).join(" › ")}
+                  </p>
+                </div>
+                <div className="actions">
+                  <button className="pill ok" onClick={() => decideUser(u.id, true)}>Approve</button>
+                  <button className="pill warn" onClick={() => decideUser(u.id, false)}>Reject</button>
+                </div>
                   </div>
                 ))}
               </div>
