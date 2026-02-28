@@ -50,7 +50,9 @@ export async function fetchRecords(opts: {
   booth?: string;
 }) {
   const provider = new JsonRpcProvider(opts.rpcUrl);
-  const topic0 = recordIface.getEvent("RecordStored").topicHash;
+  const event = recordIface.getEvent("RecordStored");
+  if (!event) return [];
+  const topic0 = event.topicHash;
 
   // ---- 1) try txlist decode first (works even when events aren’t indexed) ----
   const decodeFromTxList = async () => {
@@ -64,8 +66,10 @@ export async function fetchRecords(opts: {
     if (!res.ok) return [];
     const json = await res.json();
     if (json.status !== "1" || !Array.isArray(json.result)) return [];
-    const selector = recordIface.getFunction("storeRecord").selector;
-    return (json.result as any[])
+    const fn = recordIface.getFunction("storeRecord");
+    const selector = fn?.selector;
+    if (!selector) return [] as RecordRow[];
+    const rows = (json.result as any[])
       .map((tx) => {
         try {
           if (!tx.input || !tx.input.startsWith(selector)) return null;
@@ -97,7 +101,8 @@ export async function fetchRecords(opts: {
           return null;
         }
       })
-      .filter(Boolean) as RecordRow[];
+      .filter((r): r is RecordRow => r !== null);
+    return rows;
   };
 
   // ---- 2) try logs via RPC or explorer ----
@@ -138,10 +143,11 @@ export async function fetchRecords(opts: {
       })
     );
 
-    return logs
+    const rows = logs
       .map((lg) => {
         try {
           const parsed = recordIface.parseLog({ data: lg.data, topics: lg.topics });
+          if (!parsed) return null;
           const dataStr = parsed.args.data as string;
           let payload: any = {};
           try {
@@ -169,7 +175,8 @@ export async function fetchRecords(opts: {
           return null;
         }
       })
-      .filter(Boolean) as RecordRow[];
+      .filter((r): r is RecordRow => r !== null);
+    return rows;
   };
 
   let decoded = await decodeFromTxList();
