@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+﻿import { useEffect, useMemo, useRef, useState } from "react";
 import { BrowserProvider, Contract, JsonRpcProvider } from "ethers";
 import "./App.css";
 import { supabase } from "./lib/supabase";
@@ -91,6 +91,7 @@ const [phone, setPhone] = useState("");
 const [organization, setOrganization] = useState("");
 const [adminPending, setAdminPending] = useState<any[]>([]);
 const [adminLoading, setAdminLoading] = useState(false);
+const [adminApprovedList, setAdminApprovedList] = useState<any[]>([]);
 const [pendingResults, setPendingResults] = useState<any[]>([]);
 const [pendingLoading, setPendingLoading] = useState(false);
 const [expectedAgents, setExpectedAgents] = useState("1");
@@ -104,9 +105,33 @@ const [allBooth, setAllBooth] = useState("");
 const [allRecords, setAllRecords] = useState<any[]>([]);
 const [filteredRecords, setFilteredRecords] = useState<any[]>([]);
 const [selectedRecord, setSelectedRecord] = useState<any | null>(null);
+const [localRecords, setLocalRecords] = useState<any[]>([]);
+const [selectedLocalRecord, setSelectedLocalRecord] = useState<any | null>(null);
+const [localDivision, setLocalDivision] = useState("");
+const [localDistrict, setLocalDistrict] = useState("");
+const [localConstituency, setLocalConstituency] = useState("");
+const [localBooth, setLocalBooth] = useState("");
 const [formDivision, setFormDivision] = useState("");
 const [formDistrict, setFormDistrict] = useState("");
 const [formConstituency, setFormConstituency] = useState("");
+// Political party management (admin)
+const [partyName, setPartyName] = useState("");
+const [partyAcronym, setPartyAcronym] = useState("");
+const [partySymbol, setPartySymbol] = useState("");
+const [partyList, setPartyList] = useState<{ id: string; name: string; acronym: string; symbol_description: string }[]>([]);
+const [assignDivision, setAssignDivision] = useState("");
+const [assignDistrict, setAssignDistrict] = useState("");
+const [assignConstituency, setAssignConstituency] = useState("");
+const [assignSelectedParty, setAssignSelectedParty] = useState("");
+const [assignParties, setAssignParties] = useState<string[]>([]); // party ids
+const [partyAssignments, setPartyAssignments] =
+  useState<{ id: string; division: string; district: string; constituency: string; party_ids: string[] }[]>([]);
+const partyMap = useMemo(() => {
+  const m = new Map<string, { id: string; name: string; acronym: string; symbol_description: string }>();
+  partyList.forEach((p) => m.set(p.id, p));
+  return m;
+}, [partyList]);
+const [assignedPartyNames, setAssignedPartyNames] = useState<string[]>([]);
   const allowedTabsForRole = (role: string | null) => {
     switch (role) {
       case "Presiding officer":
@@ -145,7 +170,33 @@ const [formConstituency, setFormConstituency] = useState("");
     checkNetwork();
 
     preloadMeta();
+    // load party data for admin tab
+    loadParties();
+    loadPartyAssignments();
   }, []);
+
+  // When location or assignments change, pre-fill party names for this constituency (presiding officer flow)
+  useEffect(() => {
+    const match = partyAssignments.find(
+      (a) =>
+        a.division === formDivision &&
+        a.district === formDistrict &&
+        a.constituency === formConstituency
+    );
+    if (match && match.party_ids.length) {
+      const names = match.party_ids
+        .map((pid) => partyMap.get(pid)?.name)
+        .filter(Boolean) as string[];
+      setAssignedPartyNames(names);
+      setParty1Name(names[0] || "");
+      setParty2Name(names[1] || "");
+      setParty3Name(names[2] || "");
+      setParty4Name(names[3] || "");
+      setParty5Name(names[4] || "");
+    } else {
+      setAssignedPartyNames([]);
+    }
+  }, [formDivision, formDistrict, formConstituency, partyAssignments, partyMap]);
 
   // helper to keep boothName consistent with meta
   const setFormBoothFromMeta = (booth: string) => {
@@ -187,6 +238,119 @@ const [formConstituency, setFormConstituency] = useState("");
     } catch {
       setNetworkOk(null);
     }
+  };
+
+  // ---------- Political parties (Supabase) ----------
+  const loadParties = async () => {
+    if (!supabase) return;
+    const { data, error } = await supabase.from("political_parties").select("*").order("name");
+    if (error) {
+      setStatus(error.message);
+      return;
+    }
+    setPartyList(data || []);
+  };
+
+  const loadPartyAssignments = async () => {
+    if (!supabase) return;
+    const { data, error } = await supabase
+      .from("constituency_parties")
+      .select("*")
+      .order("division")
+      .order("district")
+      .order("constituency");
+    if (error) {
+      setStatus(error.message);
+      return;
+    }
+    const rows =
+      (data || []).map((r: any) => ({
+        id: r.id,
+        division: r.division,
+        district: r.district,
+        constituency: r.constituency,
+        party_ids: [r.party_id], // will be aggregated below
+      })) || [];
+
+    // aggregate by location so we can render parties list
+    const byKey = new Map<string, { id: string; division: string; district: string; constituency: string; party_ids: string[] }>();
+    rows.forEach((r) => {
+      const key = `${r.division}|${r.district}|${r.constituency}`;
+      const existing = byKey.get(key);
+      if (existing) {
+        existing.party_ids.push(...r.party_ids);
+      } else {
+        byKey.set(key, { ...r });
+      }
+    });
+    setPartyAssignments([...byKey.values()]);
+  };
+
+  const addParty = async () => {
+    if (!supabase) return;
+    if (!partyName.trim()) {
+      setStatus("Party name required");
+      return;
+    }
+    const { error } = await supabase.from("political_parties").insert({
+      name: partyName.trim(),
+      acronym: partyAcronym.trim(),
+      symbol_description: partySymbol.trim(),
+    });
+    if (error) {
+      setStatus(error.message);
+      return;
+    }
+    setPartyName("");
+    setPartyAcronym("");
+    setPartySymbol("");
+    setStatus("Party added");
+    loadParties();
+  };
+
+  const saveAssignment = async () => {
+    if (!supabase) return;
+    if (!assignDivision || !assignDistrict || !assignConstituency) {
+      setStatus("Select division, district, constituency");
+      return;
+    }
+    if (assignParties.length === 0) {
+      setStatus("Add at least one party");
+      return;
+    }
+    // upsert each party_id row; unique constraint will prevent dupes
+    const rows = assignParties.map((pid) => ({
+      division: assignDivision,
+      district: assignDistrict,
+      constituency: assignConstituency,
+      party_id: pid,
+    }));
+    const { error } = await supabase.from("constituency_parties").upsert(rows, { onConflict: "division,district,constituency,party_id" });
+    if (error) {
+      setStatus(error.message);
+      return;
+    }
+    setStatus("Saved constituency parties");
+    setAssignParties([]);
+    loadPartyAssignments();
+  };
+
+  const removeAssignment = async (key: string, partyId?: string) => {
+    if (!supabase) return;
+    const [div, dist, cons] = key.split("|");
+    let query = supabase
+      .from("constituency_parties")
+      .delete()
+      .eq("division", div)
+      .eq("district", dist)
+      .eq("constituency", cons);
+    if (partyId) query = query.eq("party_id", partyId);
+    const { error } = await query;
+    if (error) {
+      setStatus(error.message);
+      return;
+    }
+    loadPartyAssignments();
   };
 
   const handleAuth = async () => {
@@ -304,7 +468,7 @@ const [formConstituency, setFormConstituency] = useState("");
   const isAdmin = !!sessionEmail && ADMIN_EMAIL && sessionEmail.toLowerCase() === ADMIN_EMAIL.toLowerCase();
   const effectiveApproved = userApproved || isAdmin;
   const canWrite = !!sessionEmail && effectiveApproved && userCategory && WRITE_ROLES.has(userCategory);
-  const allowedTabs = isAdmin ? ["admin", "pending", "accountsPending", "accountsApproved", "parties", "all", "summary", "local", "view", "txlist"]
+  const allowedTabs = isAdmin ? ["admin", "pending", "accountsPending", "accountsApproved", "parties", "all", "summary", "view"]
     : allowedTabsForRole(userCategory);
 
   useEffect(() => {
@@ -364,6 +528,85 @@ const [formConstituency, setFormConstituency] = useState("");
     }
   };
 
+  const getScope = () => {
+    const metaDivision = formDivision || "";
+    const metaDistrict = formDistrict || "";
+    const metaConst = formConstituency || "";
+    const metaBooth = boothName || "";
+    switch (userCategory) {
+      case "Presiding officer":
+      case "Pooling agents":
+        return { division: metaDivision, district: metaDistrict, constituency: metaConst, booth: metaBooth };
+      case "Returning officer":
+        return { division: metaDivision, district: metaDistrict, constituency: metaConst, booth: "" };
+      case "District Commission Office":
+      case "District Election Commission Office":
+        return { division: metaDivision, district: metaDistrict, constituency: "", booth: "" };
+      case "EC Office HQ":
+        return { division: metaDivision, district: "", constituency: "", booth: "" };
+      default:
+        return { division: "", district: "", constituency: "", booth: "" };
+    }
+  };
+
+  // Allow selecting lower levels even if role is higher; options are still constrained by scope values.
+  const isLevelAllowed = (_level: "division" | "district" | "constituency" | "booth") => true;
+
+  const loadLocalRecords = async () => {
+    setStatus("Loading local records...");
+    try {
+      const base = PIN_BASE.replace(/\/pin$/, "");
+      const records = await fetchApproved({ baseUrl: base });
+      const scope = getScope();
+      const scoped = records
+        .map((r: any) => {
+          let payload: any = {};
+          try {
+            payload = JSON.parse(r.data || "{}");
+          } catch {
+            payload = {};
+          }
+          const parties = Array.isArray(payload.parties) ? payload.parties : [];
+          const totalVotes = parties.reduce((s: number, p: any) => s + (Number(p?.votes) || 0), 0);
+          return {
+            tx: r.tx_hash || r.tx || r.id || "",
+            executedAt: r.created_at ? new Date(r.created_at).toISOString() : "",
+            division: r.division || payload.division || "",
+            district: r.district || payload.district || "",
+            constituency: r.constituency || payload.constituency || "",
+            booth: r.booth || payload.booth || payload.boothName || "",
+            presidingName: payload.officerName || payload.presidingOfficer || "",
+            presidingPhone: payload.officerPhone || payload.presidingPhone || "",
+            agents: payload.agents || [],
+            totalVoters: payload.totalVoters || "",
+            totalVotes,
+            parties,
+            cid: r.cid,
+            data: r.data,
+          };
+        })
+        .filter((r: any) => {
+          const divOk =
+            (scope.division ? r.division === scope.division : true) &&
+            (!localDivision || r.division === localDivision);
+          const distOk =
+            (scope.district ? r.district === scope.district : true) &&
+            (!localDistrict || r.district === localDistrict);
+          const consOk =
+            (scope.constituency ? r.constituency === scope.constituency : true) &&
+            (!localConstituency || r.constituency === localConstituency);
+          const boothOk =
+            (scope.booth ? r.booth === scope.booth : true) &&
+            (!localBooth || r.booth === localBooth);
+          return divOk && distOk && consOk && boothOk;
+        });
+      setLocalRecords(scoped);
+      setStatus("Records loaded");
+    } catch (err: any) {
+      setStatus(err.message || "Failed to load local records");
+    }
+  };
+
   const passwordStrong = (pw: string) =>
     pw.length >= 8 && /[a-z]/.test(pw) && /[A-Z]/.test(pw) && /\d/.test(pw);
 
@@ -408,6 +651,34 @@ const [formConstituency, setFormConstituency] = useState("");
       setStatus("Loaded pending users");
     } catch (err: any) {
       setStatus(err.message || "Failed to load pending");
+    } finally {
+      setAdminLoading(false);
+    }
+  };
+
+  const fetchApprovedAccounts = async () => {
+    let token = sessionToken;
+    if (!token && supabase) {
+      const { data } = await supabase.auth.getSession();
+      token = data.session?.access_token || null;
+      if (token) setSessionToken(token);
+    }
+    if (!token) {
+      setStatus("Missing admin session token; please sign in again.");
+      return;
+    }
+    setAdminLoading(true);
+    try {
+      const res = await fetch(`${ADMIN_BASE}/users`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const json = await res.json();
+      const approved = (json.users || []).filter((u: any) => u.approved);
+      setAdminApprovedList(approved);
+      setStatus("Loaded approved users");
+    } catch (err: any) {
+      setStatus(err.message || "Failed to load approved");
     } finally {
       setAdminLoading(false);
     }
@@ -793,15 +1064,15 @@ const [formConstituency, setFormConstituency] = useState("");
           {allowedTabs.includes("upload") && canWrite && <button className={`side-btn ${tab === "upload" ? "active" : ""}`} onClick={() => { setTab("upload"); setSidebarOpen(false);} }>Upload File</button>}
           {allowedTabs.includes("add") && canWrite && <button className={`side-btn ${tab === "add" ? "active" : ""}`} onClick={() => { setTab("add"); setSidebarOpen(false);} }>Add Record</button>}
           {allowedTabs.includes("pending") && <button className={`side-btn ${tab === "pending" ? "active" : ""}`} onClick={() => { fetchPendingResults(); setTab("pending"); setSidebarOpen(false);} }>Pending Records</button>}
-          {allowedTabs.includes("local") && <button className={`side-btn ${tab === "local" ? "active" : ""}`} onClick={() => { setTab("local"); setSidebarOpen(false);} }>View Local Records</button>}
+          {allowedTabs.includes("local") && <button className={`side-btn ${tab === "local" ? "active" : ""}`} onClick={() => { loadLocalRecords(); setTab("local"); setSidebarOpen(false);} }>View Local Records</button>}
           {allowedTabs.includes("all") && <button className={`side-btn ${tab === "all" ? "active" : ""}`} onClick={() => { setTab("all"); setSidebarOpen(false);} }>View All Records</button>}
           {allowedTabs.includes("summary") && <button className={`side-btn ${tab === "summary" ? "active" : ""}`} onClick={() => { setTab("summary"); setSidebarOpen(false);} }>Result Summary</button>}
           {allowedTabs.includes("view") && <button className={`side-btn ${tab === "view" ? "active" : ""}`} onClick={() => { setTab("view"); setSidebarOpen(false);} }>View by Tx</button>}
           {allowedTabs.includes("verify") && <button className={`side-btn ${tab === "verify" ? "active" : ""}`} onClick={() => { setTab("verify"); setSidebarOpen(false);} }>Verify Record</button>}
           {isAdmin && allowedTabs.includes("accountsPending") && <button className={`side-btn ${tab === "accountsPending" ? "active" : ""}`} onClick={() => { fetchPending(); setTab("accountsPending"); setSidebarOpen(false);} }>Pending Account Requests</button>}
-          {isAdmin && allowedTabs.includes("accountsApproved") && <button className={`side-btn ${tab === "accountsApproved" ? "active" : ""}`} onClick={() => { setTab("accountsApproved"); setSidebarOpen(false);} }>Approved Accounts</button>}
+          {isAdmin && allowedTabs.includes("accountsApproved") && <button className={`side-btn ${tab === "accountsApproved" ? "active" : ""}`} onClick={() => { fetchApprovedAccounts(); setTab("accountsApproved"); setSidebarOpen(false);} }>Approved Accounts</button>}
           {isAdmin && allowedTabs.includes("parties") && <button className={`side-btn ${tab === "parties" ? "active" : ""}`} onClick={() => { setTab("parties"); setSidebarOpen(false);} }>Add Political Parties</button>}
-          {isAdmin && allowedTabs.includes("txlist") && <button className={`side-btn ${tab === "txlist" ? "active" : ""}`} onClick={() => { setTab("txlist"); setSidebarOpen(false);} }>All Transactions</button>}
+          {/* All Transactions option intentionally removed for admin */}
           <div className="sidebar-section">Account</div>
           {sessionEmail ? (
             <>
@@ -825,15 +1096,25 @@ const [formConstituency, setFormConstituency] = useState("");
         <main className="main">
           <div className="top-bar">
             <nav className="nav">
-              <button className="hamburger" onClick={() => setSidebarOpen((o) => !o)}>☰</button>
+              <button className="hamburger" onClick={() => setSidebarOpen((o) => !o)}>?</button>
               <div className="brand">Stop Vote Rigging</div>
               <div className="nav-spacer" />
               <div className="nav-icons">
                 <div className="icon-wrap" onClick={() => { setUserMenuOpen((o) => !o); setWalletMenuOpen(false); }}>
-                  👤
+                  <span role="img" aria-label="user">??</span>
                   {userMenuOpen && (
                     <div className="dropdown">
+                      <p className="label">User</p>
                       <p className="muted small">{sessionEmail || "Not signed in"}</p>
+                      {sessionEmail && (
+                        <>
+                          <p className="muted small">Role: {userCategory || "—"}</p>
+                          <p className="muted small">Approved: {userApproved ? "Yes" : "Pending"}</p>
+                          <p className="muted small">
+                            Location: {formDivision || "—"} / {formDistrict || "—"} / {formConstituency || "—"} / {boothName || "—"}
+                          </p>
+                        </>
+                      )}
                       {sessionEmail ? (
                         <button className="pill" onClick={async () => { await supabase?.auth.signOut(); setSessionEmail(null); setUserMenuOpen(false); }}>
                           Sign out
@@ -847,7 +1128,7 @@ const [formConstituency, setFormConstituency] = useState("");
                   )}
                 </div>
                 <div className="icon-wrap" onClick={() => { setWalletMenuOpen((o) => !o); setUserMenuOpen(false); }}>
-                  💼
+                  <span role="img" aria-label="wallet">??</span>
                   {walletMenuOpen && (
                     <div className="dropdown">
                       <p className="label">Wallet</p>
@@ -855,8 +1136,8 @@ const [formConstituency, setFormConstituency] = useState("");
                         {account ? `Connected: ${account.slice(0, 6)}…${account.slice(-4)}` : "Connect Wallet"}
                       </button>
                       <p className="muted">Contract: {CONTRACT_ADDRESS ?? "set CONTRACT_ADDRESS"}</p>
-        {networkOk === true && <p className="ok small">Network: Ethereum Sepolia</p>}
-        {networkOk === false && <p className="warn small">Wrong network: switch to Ethereum Sepolia (chainId 11155111)</p>}
+                      {networkOk === true && <p className="ok small">Network: Ethereum Sepolia</p>}
+                      {networkOk === false && <p className="warn small">Wrong network: switch to Ethereum Sepolia (chainId 11155111)</p>}
                       {networkOk === null && <p className="muted small">Network: unknown</p>}
                     </div>
                   )}
@@ -879,7 +1160,7 @@ const [formConstituency, setFormConstituency] = useState("");
               <div className="card single">
                 <h2>Upload to Pinata</h2>
                 <p className="muted">
-                  Upload a file to Pinata/IPFS. We’ll return a CID and pre-fill it on the Add page.
+                  Upload a file to Pinata/IPFS. Weâ€™ll return a CID and pre-fill it on the Add page.
                 </p>
                 <div className="upload-row">
                   <input
@@ -929,7 +1210,7 @@ const [formConstituency, setFormConstituency] = useState("");
               </div>
               <div>
                 <label className="label">4) Party 1 name *</label>
-                <input value={party1Name} onChange={(e) => setParty1Name(e.target.value)} />
+                <input value={party1Name} onChange={(e) => setParty1Name(e.target.value)} readOnly={assignedPartyNames.length > 0 && !!assignedPartyNames[0]} />
               </div>
               <div>
                 <label className="label">Party 1 votes *</label>
@@ -937,7 +1218,7 @@ const [formConstituency, setFormConstituency] = useState("");
               </div>
               <div>
                 <label className="label">5) Party 2 name *</label>
-                <input value={party2Name} onChange={(e) => setParty2Name(e.target.value)} />
+                <input value={party2Name} onChange={(e) => setParty2Name(e.target.value)} readOnly={assignedPartyNames.length > 1 && !!assignedPartyNames[1]} />
               </div>
               <div>
                 <label className="label">Party 2 votes *</label>
@@ -945,7 +1226,7 @@ const [formConstituency, setFormConstituency] = useState("");
               </div>
               <div>
                 <label className="label">6) Party 3 name *</label>
-                <input value={party3Name} onChange={(e) => setParty3Name(e.target.value)} />
+                <input value={party3Name} onChange={(e) => setParty3Name(e.target.value)} readOnly={assignedPartyNames.length > 2 && !!assignedPartyNames[2]} />
               </div>
               <div>
                 <label className="label">Party 3 votes *</label>
@@ -953,7 +1234,7 @@ const [formConstituency, setFormConstituency] = useState("");
               </div>
               <div>
                 <label className="label">7) Party 4 name (optional)</label>
-                <input value={party4Name} onChange={(e) => setParty4Name(e.target.value)} />
+                <input value={party4Name} onChange={(e) => setParty4Name(e.target.value)} readOnly={assignedPartyNames.length > 3 && !!assignedPartyNames[3]} />
               </div>
               <div>
                 <label className="label">Party 4 votes (optional)</label>
@@ -961,7 +1242,7 @@ const [formConstituency, setFormConstituency] = useState("");
               </div>
               <div>
                 <label className="label">8) Party 5 name (optional)</label>
-                <input value={party5Name} onChange={(e) => setParty5Name(e.target.value)} />
+                <input value={party5Name} onChange={(e) => setParty5Name(e.target.value)} readOnly={assignedPartyNames.length > 4 && !!assignedPartyNames[4]} />
               </div>
               <div>
                 <label className="label">Party 5 votes (optional)</label>
@@ -1048,7 +1329,7 @@ const [formConstituency, setFormConstituency] = useState("");
                     <div key={p.id} className="row pending-row">
                       <div className="col">
                         <p><strong>Booth:</strong> {p.booth}</p>
-                        <p className="muted small">{[p.division, p.district, p.constituency].filter(Boolean).join(" › ")}</p>
+                        <p className="muted small">{[p.division, p.district, p.constituency].filter(Boolean).join(" â€º ")}</p>
                         <p><strong>CID:</strong> {p.cid}</p>
                         <p><strong>Progress:</strong> {signed}/{expected} signatures</p>
                         {p.tx_hash && (
@@ -1146,7 +1427,138 @@ const [formConstituency, setFormConstituency] = useState("");
             {tab === "local" && (
               <div className="card single">
                 <h2>View Local Records</h2>
-                <p className="muted">Scoped to your assigned location. (Feature placeholder)</p>
+                <p className="muted">Scoped to your assigned location (based on your account).</p>
+                {(() => {
+                  const scope = getScope();
+                  return (
+                    <>
+                <div className="filter-row">
+                  <select
+                    value={localDivision}
+                    onChange={(e) => {
+                      setLocalDivision(e.target.value);
+                      setLocalDistrict("");
+                      setLocalConstituency("");
+                      setLocalBooth("");
+                    }}
+                    disabled={!isLevelAllowed("division")}
+                  >
+                    <option value="">{scope.division || "Any Division"}</option>
+                    {getDivisions()
+                      .filter((d) => !scope.division || d.name === scope.division)
+                      .map((d) => (
+                        <option key={d.name} value={d.name}>
+                          {d.name}
+                        </option>
+                      ))}
+                  </select>
+                  <select
+                    value={localDistrict}
+                    onChange={(e) => {
+                      setLocalDistrict(e.target.value);
+                      setLocalConstituency("");
+                      setLocalBooth("");
+                    }}
+                    disabled={!isLevelAllowed("district")}
+                  >
+                    <option value="">{scope.district || "Any District"}</option>
+                    {getDistricts(localDivision || scope.division)
+                      .filter((d) => !scope.district || d.name === scope.district)
+                      .map((d) => (
+                        <option key={d.name} value={d.name}>
+                          {d.name}
+                        </option>
+                      ))}
+                  </select>
+                  <select
+                    value={localConstituency}
+                    onChange={(e) => {
+                      setLocalConstituency(e.target.value);
+                      setLocalBooth("");
+                    }}
+                    disabled={!isLevelAllowed("constituency")}
+                  >
+                    <option value="">{scope.constituency || "Any Constituency"}</option>
+                    {getConstituencies(localDivision || scope.division, localDistrict || scope.district)
+                      .filter((c) => !scope.constituency || c === scope.constituency)
+                      .map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                  </select>
+                  <select
+                    value={localBooth}
+                    onChange={(e) => setLocalBooth(e.target.value)}
+                    disabled={!isLevelAllowed("booth")}
+                  >
+                    <option value="">{scope.booth || "Any Booth"}</option>
+                    {getBooths(localConstituency || scope.constituency)
+                      .filter((b) => !scope.booth || b === scope.booth)
+                      .map((b) => (
+                        <option key={b} value={b}>
+                          {b}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div className="filter-row" style={{ justifyContent: "flex-end", display: "flex", gap: "10px" }}>
+                  <button className="pill" onClick={loadLocalRecords}>
+                    ðŸ” Search
+                  </button>
+                </div>
+                    </>
+                  );
+                })()}
+                <div className="table-card">
+                  <div className="table-header">
+                    <div className="col name">Tx ID</div>
+                    <div className="col cid">Executed At</div>
+                    <div className="col size">Division</div>
+                    <div className="col date">District</div>
+                    <div className="col actions">Constituency / Booth</div>
+                  </div>
+                  <div className="table-body">
+                    {localRecords.length === 0 && <div className="empty">No results yet.</div>}
+                    {localRecords.map((r) => (
+                      <div className="row clickable" key={r.tx} onClick={() => setSelectedLocalRecord(r)}>
+                        <div className="col name mono">{r.tx}</div>
+                        <div className="col cid">{r.executedAt}</div>
+                        <div className="col size">{r.division}</div>
+                        <div className="col date">{r.district}</div>
+                        <div className="col actions">{r.constituency} / {r.booth}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                {selectedLocalRecord && (
+                  <div className="card">
+                    <h3>Record Detail</h3>
+                    <p><strong>Transaction ID:</strong> {selectedLocalRecord.tx}</p>
+                    <p><strong>Executed At:</strong> {selectedLocalRecord.executedAt}</p>
+                    <p><strong>Division:</strong> {selectedLocalRecord.division}</p>
+                    <p><strong>District:</strong> {selectedLocalRecord.district}</p>
+                    <p><strong>Constituency:</strong> {selectedLocalRecord.constituency}</p>
+                    <p><strong>Polling Booth:</strong> {selectedLocalRecord.booth}</p>
+                    <p><strong>Presiding Officer:</strong> {selectedLocalRecord.presidingName} ({selectedLocalRecord.presidingPhone})</p>
+                    <p><strong>Total Voters:</strong> {selectedLocalRecord.totalVoters}</p>
+                    <p><strong>Total Votes Casted:</strong> {selectedLocalRecord.totalVotes}</p>
+                    <p><strong>Parties:</strong></p>
+                    <ul>
+                      {selectedLocalRecord.parties?.map((p: any) => (
+                        <li key={p.name}>{p.name}: {p.votes}</li>
+                      ))}
+                    </ul>
+                    {selectedLocalRecord.cid && (
+                      <p>
+                        <strong>IPFS:</strong>{" "}
+                        <a href={`https://ipfs.io/ipfs/${selectedLocalRecord.cid}`} target="_blank" rel="noreferrer">
+                          {selectedLocalRecord.cid}
+                        </a>
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1181,7 +1593,7 @@ const [formConstituency, setFormConstituency] = useState("");
                 </div>
                 <div className="filter-row" style={{ justifyContent: "flex-end", display: "flex", gap: "10px" }}>
                   <button className="pill" onClick={loadRecords}>
-                    🔍 Search
+                    ðŸ” Search
                   </button>
                 </div>
                 <div className="table-card">
@@ -1247,21 +1659,227 @@ const [formConstituency, setFormConstituency] = useState("");
             {tab === "accountsPending" && isAdmin && (
               <div className="card single">
                 <h2>Pending Account Requests</h2>
-                <p className="muted">Use Admin tab to approve/reject (already implemented there).</p>
+                <div className="table-card">
+                  <div className="table-header">
+                    <div className="col name">Email</div>
+                    <div className="col size">Category</div>
+                    <div className="col cid">Division</div>
+                    <div className="col date">District</div>
+                    <div className="col actions">Actions</div>
+                  </div>
+                  <div className="table-body">
+                    {adminPending.length === 0 && <div className="empty">No pending requests.</div>}
+                    {adminPending.map((u) => (
+                      <div className="row" key={u.id}>
+                        <div className="col name mono">{u.email}</div>
+                        <div className="col size">{u.category}</div>
+                        <div className="col cid">{u.division || "-"}</div>
+                        <div className="col date">{u.district || "-"}</div>
+                        <div className="col actions" style={{ display: "flex", gap: "8px" }}>
+                          <button className="pill" onClick={() => decideUser(u.id, true)}>Approve</button>
+                          <button className="pill" onClick={() => decideUser(u.id, false)}>Reject</button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </div>
             )}
 
             {tab === "accountsApproved" && isAdmin && (
               <div className="card single">
                 <h2>Approved Accounts</h2>
-                <p className="muted">Use Admin search to view approved users.</p>
+                <div className="table-card">
+                  <div className="table-header">
+                    <div className="col name">Email</div>
+                    <div className="col size">Category</div>
+                    <div className="col cid">Division</div>
+                    <div className="col date">District</div>
+                  </div>
+                  <div className="table-body">
+                    {adminApprovedList.length === 0 && <div className="empty">No approved accounts.</div>}
+                    {adminApprovedList.map((u) => (
+                      <div className="row" key={u.id}>
+                        <div className="col name mono">{u.email}</div>
+                        <div className="col size">{u.category}</div>
+                        <div className="col cid">{u.division || "-"}</div>
+                        <div className="col date">{u.district || "-"}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </div>
             )}
 
-            {tab === "parties" && isAdmin && (
+            {tab === "parties" && (
               <div className="card single">
-                <h2>Add Political Parties (by Constituency)</h2>
-                <p className="muted">Placeholder for party management.</p>
+                <h2>Add Political Parties</h2>
+                <p className="muted small">Manage global party list and per-constituency assignments.</p>
+                {!isAdmin && (
+                  <p className="muted">Admin only. Sign in as the admin email to manage parties.</p>
+                )}
+                {isAdmin && (
+                <>
+
+                <div className="form-grid">
+                  <div>
+                    <label className="label">Party name</label>
+                    <input value={partyName} onChange={(e) => setPartyName(e.target.value)} placeholder="e.g., National Unity Party" />
+                  </div>
+                  <div>
+                    <label className="label">Acronym</label>
+                    <input value={partyAcronym} onChange={(e) => setPartyAcronym(e.target.value)} placeholder="e.g., NUP" />
+                  </div>
+                  <div>
+                    <label className="label">Symbol description</label>
+                    <input value={partySymbol} onChange={(e) => setPartySymbol(e.target.value)} placeholder="e.g., Boat" />
+                  </div>
+                </div>
+                <button
+                  className="btn"
+                  onClick={addParty}
+                >
+                  Add Political Party
+                </button>
+
+                <div className="table-card" style={{ marginTop: "16px" }}>
+                  <div className="table-header">
+                    <div className="col name">Name</div>
+                    <div className="col size">Acronym</div>
+                    <div className="col cid">Symbol</div>
+                  </div>
+                  <div className="table-body">
+                    {partyList.length === 0 && <div className="empty">No parties yet.</div>}
+                    {partyList.map((p, idx) => (
+                      <div className="row" key={`${p.id}-${idx}`}>
+                        <div className="col name">{p.name}</div>
+                        <div className="col size">{p.acronym || "—"}</div>
+                        <div className="col cid">{p.symbol_description || "—"}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <h3 style={{ marginTop: "24px" }}>Assign Political Parties to Constituency</h3>
+                <div className="form-grid">
+                  <div>
+                    <label className="label">Division</label>
+                    <select value={assignDivision} onChange={(e) => { setAssignDivision(e.target.value); setAssignDistrict(""); setAssignConstituency(""); }}>
+                      <option value="">Select division</option>
+                      {getDivisions().map((d) => (
+                        <option key={d.name} value={d.name}>{d.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="label">District</label>
+                    <select
+                      value={assignDistrict}
+                      onChange={(e) => { setAssignDistrict(e.target.value); setAssignConstituency(""); }}
+                      disabled={!assignDivision}
+                    >
+                      <option value="">Select district</option>
+                      {getDistricts(assignDivision).map((d) => (
+                        <option key={d.name} value={d.name}>{d.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="label">Constituency</label>
+                    <select
+                      value={assignConstituency}
+                      onChange={(e) => setAssignConstituency(e.target.value)}
+                      disabled={!assignDistrict}
+                    >
+                      <option value="">Select constituency</option>
+                      {getConstituencies(assignDivision, assignDistrict).map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="label">Political party</label>
+                    <select
+                      value={assignSelectedParty}
+                      onChange={(e) => setAssignSelectedParty(e.target.value)}
+                      disabled={partyList.length === 0}
+                    >
+                      <option value="">Select party</option>
+                      {partyList.map((p) => (
+                        <option key={p.id} value={p.id}>{p.name} ({p.acronym || "—"})</option>
+                      ))}
+                    </select>
+                    <button
+                      className="pill"
+                      style={{ marginTop: "8px" }}
+                      onClick={() => {
+                        if (!assignSelectedParty) return;
+                        setAssignParties((prev) => (prev.includes(assignSelectedParty) ? prev : [...prev, assignSelectedParty]));
+                      }}
+                    >
+                      Add +
+                    </button>
+                  </div>
+                </div>
+
+                <div className="table-card" style={{ marginTop: "12px" }}>
+                  <div className="table-header">
+                    <div className="col name">Parties for this constituency</div>
+                  </div>
+                  <div className="table-body">
+                    {assignParties.length === 0 && <div className="empty">None added yet.</div>}
+                    {assignParties.map((pid) => (
+                      <div className="row" key={pid}>
+                        <div className="col name">{partyMap.get(pid)?.name || pid}</div>
+                        <div className="col actions">
+                          <button className="pill" onClick={() => setAssignParties((prev) => prev.filter((x) => x !== pid))}>Remove</button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <button
+                  className="btn primary"
+                  style={{ marginTop: "12px" }}
+                  onClick={saveAssignment}
+                >
+                  Save constituency parties
+                </button>
+
+                <div className="table-card" style={{ marginTop: "16px" }}>
+                  <div className="table-header">
+                    <div className="col name">Division</div>
+                    <div className="col size">District</div>
+                    <div className="col cid">Constituency</div>
+                    <div className="col date">Parties</div>
+                    <div className="col actions">Actions</div>
+                  </div>
+                  <div className="table-body">
+                    {partyAssignments.length === 0 && <div className="empty">No assignments yet.</div>}
+                    {partyAssignments.map((a, idx) => {
+                      const key = `${a.division}|${a.district}|${a.constituency}`;
+                      const names = a.party_ids.map((pid) => partyMap.get(pid)?.name || pid).join(", ");
+                      return (
+                        <div className="row" key={`${a.constituency}-${idx}`}>
+                          <div className="col name">{a.division}</div>
+                          <div className="col size">{a.district}</div>
+                          <div className="col cid">{a.constituency}</div>
+                          <div className="col date">{names || "—"}</div>
+                          <div className="col actions">
+                            <button className="pill" onClick={() => removeAssignment(key)}>Clear</button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <p className="muted small" style={{ marginTop: "8px" }}>
+                  Note: This UI stores data in-memory only. Hook up a backend (Supabase table) to persist the global party list and constituency assignments.
+                </p>
+                </>
+                )}
               </div>
             )}
 
@@ -1412,7 +2030,7 @@ const [formConstituency, setFormConstituency] = useState("");
 
             {tab === "admin" && isAdmin && (
               <div className="card single">
-                <h2>Admin — Pending approvals</h2>
+                <h2>Admin â€” Pending approvals</h2>
                 <button className="btn" onClick={fetchPending} disabled={adminLoading}>
                   {adminLoading ? "Loading..." : "Refresh"}
                 </button>
@@ -1422,9 +2040,9 @@ const [formConstituency, setFormConstituency] = useState("");
                 <div>
                   <p><strong>{u.email}</strong></p>
                   <p className="muted small">{u.category}</p>
-                  <p className="muted small">{u.fullName || ""} {u.phone ? `· ${u.phone}` : ""}</p>
+                  <p className="muted small">{u.fullName || ""} {u.phone ? `Â· ${u.phone}` : ""}</p>
                   <p className="muted small">
-                    {[u.division, u.district, u.constituency, u.booth].filter(Boolean).join(" › ")}
+                    {[u.division, u.district, u.constituency, u.booth].filter(Boolean).join(" â€º ")}
                   </p>
                 </div>
                 <div className="actions">
@@ -1447,3 +2065,4 @@ const [formConstituency, setFormConstituency] = useState("");
 }
 
 export default App;
+
