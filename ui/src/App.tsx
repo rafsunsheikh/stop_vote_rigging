@@ -101,6 +101,9 @@ function App() {
   const [pendingResults, setPendingResults] = useState<any[]>([]);
   const [pendingLoading, setPendingLoading] = useState(false);
   const [expectedAgents, setExpectedAgents] = useState("1");
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [walletMenuOpen, setWalletMenuOpen] = useState(false);
 
   const rpcProvider = useMemo(() => {
     if (!RPC_URL) return null;
@@ -671,141 +674,77 @@ function App() {
 
   return (
     <div className="page">
-      <div className="layout">
-        <aside className="sidebar">
+      <div className="layout" style={{ gridTemplateColumns: sidebarOpen ? "260px 1fr" : "1fr" }}>
+        <aside className={`sidebar ${sidebarOpen ? "open" : "collapsed"}`}>
           <div className="sidebar-title">Workspace</div>
+          <div className="sidebar-section">Nav</div>
+          <button className={`side-btn ${tab === "upload" ? "active" : ""}`} onClick={() => { setTab("upload"); setSidebarOpen(false);} }>Upload File</button>
+          {canWrite && <button className={`side-btn ${tab === "add" ? "active" : ""}`} onClick={() => { setTab("add"); setSidebarOpen(false);} }>Add Record</button>}
+          <button className={`side-btn ${tab === "pending" ? "active" : ""}`} onClick={() => { fetchPendingResults(); setTab("pending"); setSidebarOpen(false);} }>Pending</button>
+          <button className={`side-btn ${tab === "verify" ? "active" : ""}`} onClick={() => { setTab("verify"); setSidebarOpen(false);} }>Verify Record</button>
+          <button className={`side-btn ${tab === "view" ? "active" : ""}`} onClick={() => { setTab("view"); setSidebarOpen(false);} }>View by Tx</button>
+          {isAdmin && <button className={`side-btn ${tab === "admin" ? "active" : ""}`} onClick={() => { fetchPending(); setTab("admin"); setSidebarOpen(false);} }>Admin</button>}
           <div className="sidebar-section">Account</div>
-          <div className="card auth-card">
-            {sessionEmail ? (
-              <>
-                <p className="muted small">Signed in as</p>
-                <p className="eyebrow">{sessionEmail}</p>
-                <button
-                  className="btn"
-                  onClick={async () => {
-                    await supabase?.auth.signOut();
-                    setSessionEmail(null);
-                    setStatus("Signed out");
-                  }}
-                >
-                  Sign out
-                </button>
-              </>
-            ) : (
-              <>
-                <div className="auth-toggle">
-                  <button
-                    className={`pill ${authMode === "signup" ? "active" : ""}`}
-                    onClick={() => setAuthMode("signup")}
-                  >
-                    Sign Up
-                  </button>
-                  <button
-                    className={`pill ${authMode === "signin" ? "active" : ""}`}
-                    onClick={() => setAuthMode("signin")}
-                  >
-                    Sign In
-                  </button>
-                </div>
-                <input
-                  className="auth-input"
-                  placeholder="Email"
-                  value={userEmail}
-                  onChange={(e) => setUserEmail(e.target.value)}
-                />
-                <input
-                  className="auth-input"
-                  type="password"
-                  placeholder="Password"
-                  value={userPassword}
-                  onChange={(e) => setUserPassword(e.target.value)}
-                />
-                <button className="btn" onClick={handleAuth}>
-                  {authMode === "signup" ? "Create account" : "Sign in"}
-                </button>
-              </>
-            )}
-          </div>
-          <div className="sidebar-section">IPFS</div>
-          <button className="side-btn active">Files</button>
-          <button className="side-btn">Groups</button>
-          <button className="side-btn">Gateways</button>
-          <button className="side-btn">Analytics</button>
-          <div className="sidebar-section">Developer</div>
-          <button className="side-btn">API Keys</button>
-          <button className="side-btn">Webhooks</button>
-          <button className="side-btn">Access Controls</button>
+          {sessionEmail ? (
+            <>
+              <p className="muted small">{sessionEmail}</p>
+              <button
+                className="btn"
+                onClick={async () => {
+                  await supabase?.auth.signOut();
+                  setSessionEmail(null);
+                  setStatus("Signed out");
+                }}
+              >
+                Sign out
+              </button>
+            </>
+          ) : (
+            <p className="muted small">Sign in from header</p>
+          )}
         </aside>
 
         <main className="main">
           <div className="top-bar">
             <nav className="nav">
+              <button className="hamburger" onClick={() => setSidebarOpen((o) => !o)}>☰</button>
               <div className="brand">Stop Vote Rigging</div>
-              <div className="nav-actions">
-                {canWrite && (
-                  <>
-                {canWrite && (
-                  <button
-                    className={`tab ${tab === "upload" ? "active" : ""}`}
-                    onClick={() => setTab("upload")}
-                  >
-                    Upload File
-                  </button>
-                )}
-                {canWrite && (
-                  <button
-                    className={`tab ${tab === "add" ? "active" : ""}`}
-                    onClick={() => setTab("add")}
-                  >
-                    Add Record
-                  </button>
-                )}
-                <button
-                  className={`tab ${tab === "pending" ? "active" : ""}`}
-                  onClick={() => {
-                    fetchPendingResults();
-                    setTab("pending");
-                  }}
-                >
-                  Pending
-                </button>
-                  </>
-                )}
-                <button
-                  className={`tab ${tab === "verify" ? "active" : ""}`}
-                  onClick={() => setTab("verify")}
-                >
-                  Verify Record
-                </button>
-                <button
-                  className={`tab ${tab === "view" ? "active" : ""}`}
-                  onClick={() => setTab("view")}
-                >
-                  View by Tx
-                </button>
-                {isAdmin && (
-                  <button
-                    className={`tab ${tab === "admin" ? "active" : ""}`}
-                    onClick={() => {
-                      setTab("admin");
-                      fetchPending();
-                    }}
-                  >
-                    Admin
-                  </button>
-                )}
+              <div className="nav-spacer" />
+              <div className="nav-icons">
+                <div className="icon-wrap" onClick={() => setUserMenuOpen((o) => !o)}>
+                  👤
+                  {userMenuOpen && (
+                    <div className="dropdown">
+                      <p className="muted small">{sessionEmail || "Not signed in"}</p>
+                      {sessionEmail ? (
+                        <button className="pill" onClick={async () => { await supabase?.auth.signOut(); setSessionEmail(null); setUserMenuOpen(false); }}>
+                          Sign out
+                        </button>
+                      ) : (
+                        <button className="pill" onClick={() => { setAuthMode("signin"); setUserMenuOpen(false); }}>
+                          Sign in
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+                <div className="icon-wrap" onClick={() => setWalletMenuOpen((o) => !o)}>
+                  💼
+                  {walletMenuOpen && (
+                    <div className="dropdown">
+                      <p className="label">Wallet</p>
+                      <button className="btn" onClick={connectWallet}>
+                        {account ? `Connected: ${account.slice(0, 6)}…${account.slice(-4)}` : "Connect Wallet"}
+                      </button>
+                      <p className="muted">Contract: {CONTRACT_ADDRESS ?? "set CONTRACT_ADDRESS"}</p>
+                      {networkOk === true && <p className="ok small">Network: Base Sepolia</p>}
+                      {networkOk === false && <p className="warn small">Wrong network: switch to Base Sepolia (84532)</p>}
+                      {networkOk === null && <p className="muted small">Network: unknown</p>}
+                    </div>
+                  )}
+                </div>
               </div>
             </nav>
-            <div className="wallet-float">
-              <p className="label">Wallet</p>
-              <button className="btn" onClick={connectWallet}>
-                {account ? `Connected: ${account.slice(0, 6)}…${account.slice(-4)}` : "Connect Wallet"}
-              </button>
-              <p className="muted">Contract: {CONTRACT_ADDRESS ?? "set CONTRACT_ADDRESS"}</p>
-              {networkOk === true && <p className="ok small">Network: Base Sepolia</p>}
-              {networkOk === false && <p className="warn small">Wrong network: switch to Base Sepolia (84532)</p>}
-              {networkOk === null && <p className="muted small">Network: unknown</p>}
-            </div>
           </div>
 
           <header className="hero">
