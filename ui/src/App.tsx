@@ -3,6 +3,7 @@ import { BrowserProvider, Contract, JsonRpcProvider } from "ethers";
 import "./App.css";
 import { supabase } from "./lib/supabase";
 import { getDivisions, getDistricts, getConstituencies, getBooths } from "./data/locations";
+import { fetchRecords, fetchApproved } from "./lib/api";
 
 declare global {
   interface Window {
@@ -12,7 +13,7 @@ declare global {
 
 const CONTRACT_ADDRESS = import.meta.env.VITE_CONTRACT_ADDRESS as string | undefined;
 const RPC_URL =
-  (import.meta.env.VITE_BASE_SEPOLIA_RPC_URL as string | undefined) ||
+  (import.meta.env.VITE_SEPOLIA_RPC_URL as string | undefined) ||
   (import.meta.env.VITE_RPC_URL as string | undefined);
 // Pin server base (set VITE_PIN_SERVER_URL to host or host + /api).
 const PIN_BASE = import.meta.env.VITE_PIN_SERVER_URL || "/api";
@@ -33,20 +34,14 @@ type RecordView = {
   signer: string;
 };
 
-type FileRow = {
-  name: string;
-  cid: string;
-  size: number;
-  createdAt: string;
-};
-
 const ROLE_OPTIONS = [
   "Pooling agents",
   "Presiding officer",
   "Returning officer",
   "District Commission Office",
   "District Election Commission Office",
-  "Election Commission HQ",
+  "EC Office HQ",
+  "Visitor",
 ];
 const WRITE_ROLES = new Set(["Pooling agents", "Presiding officer"]);
 const ADMIN_EMAIL = import.meta.env.VITE_ADMIN_EMAIL as string | undefined;
@@ -55,8 +50,6 @@ function App() {
   const [account, setAccount] = useState<string | null>(null);
   const [networkOk, setNetworkOk] = useState<boolean | null>(null);
   const [status, setStatus] = useState<string>("Idle");
-  const [files, setFiles] = useState<FileRow[]>([]);
-  const [search, setSearch] = useState("");
   // form fields for ballot data
   const [boothName, setBoothName] = useState("");
   const [officerName, setOfficerName] = useState("");
@@ -70,17 +63,17 @@ function App() {
   const [party4Name, setParty4Name] = useState("");
   const [party4Votes, setParty4Votes] = useState("");
   const [party5Name, setParty5Name] = useState("");
-  const [party5Votes, setParty5Votes] = useState("");
-  const [cidInput, setCidInput] = useState("");
-  const [verifyInput, setVerifyInput] = useState("");
-  const [verified, setVerified] = useState<RecordView | null>(null);
-  const [lastTx, setLastTx] = useState<string | null>(null);
-  const [lastRecord, setLastRecord] = useState<{ id: string; data: string; cid: string } | null>(null);
-  const [uploading, setUploading] = useState(false);
-  const [tab, setTab] = useState<"upload" | "add" | "pending" | "verify" | "view" | "admin">("upload");
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [viewTx, setViewTx] = useState("");
-  const [viewResult, setViewResult] = useState<RecordView | null>(null);
+const [party5Votes, setParty5Votes] = useState("");
+const [cidInput, setCidInput] = useState("");
+const [verifyInput, setVerifyInput] = useState("");
+const [verified, setVerified] = useState<RecordView | null>(null);
+const [lastTx, setLastTx] = useState<string | null>(null);
+const [lastRecord, setLastRecord] = useState<{ id: string; data: string; cid: string } | null>(null);
+const [uploading, setUploading] = useState(false);
+const [tab, setTab] = useState<"upload" | "add" | "pending" | "verify" | "view" | "admin" | "local" | "all" | "summary" | "accountsPending" | "accountsApproved" | "parties" | "txlist">("pending");
+const fileInputRef = useRef<HTMLInputElement | null>(null);
+const [viewTx, setViewTx] = useState("");
+const [viewResult, setViewResult] = useState<RecordView | null>(null);
   const [userEmail, setUserEmail] = useState("");
   const [userPassword, setUserPassword] = useState("");
   const [userPassword2, setUserPassword2] = useState("");
@@ -92,18 +85,47 @@ function App() {
   const [signupDistrict, setSignupDistrict] = useState("");
   const [signupConstituency, setSignupConstituency] = useState("");
   const [signupBooth, setSignupBooth] = useState("");
-  const [userApproved, setUserApproved] = useState<boolean>(false);
-  const [fullName, setFullName] = useState("");
-  const [phone, setPhone] = useState("");
-  const [organization, setOrganization] = useState("");
-  const [adminPending, setAdminPending] = useState<any[]>([]);
-  const [adminLoading, setAdminLoading] = useState(false);
-  const [pendingResults, setPendingResults] = useState<any[]>([]);
-  const [pendingLoading, setPendingLoading] = useState(false);
-  const [expectedAgents, setExpectedAgents] = useState("1");
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [userMenuOpen, setUserMenuOpen] = useState(false);
-  const [walletMenuOpen, setWalletMenuOpen] = useState(false);
+const [userApproved, setUserApproved] = useState<boolean>(false);
+const [fullName, setFullName] = useState("");
+const [phone, setPhone] = useState("");
+const [organization, setOrganization] = useState("");
+const [adminPending, setAdminPending] = useState<any[]>([]);
+const [adminLoading, setAdminLoading] = useState(false);
+const [pendingResults, setPendingResults] = useState<any[]>([]);
+const [pendingLoading, setPendingLoading] = useState(false);
+const [expectedAgents, setExpectedAgents] = useState("1");
+const [sidebarOpen, setSidebarOpen] = useState(true);
+const [userMenuOpen, setUserMenuOpen] = useState(false);
+const [walletMenuOpen, setWalletMenuOpen] = useState(false);
+const [allDivision, setAllDivision] = useState("");
+const [allDistrict, setAllDistrict] = useState("");
+const [allConstituency, setAllConstituency] = useState("");
+const [allBooth, setAllBooth] = useState("");
+const [allRecords, setAllRecords] = useState<any[]>([]);
+const [filteredRecords, setFilteredRecords] = useState<any[]>([]);
+const [selectedRecord, setSelectedRecord] = useState<any | null>(null);
+const [formDivision, setFormDivision] = useState("");
+const [formDistrict, setFormDistrict] = useState("");
+const [formConstituency, setFormConstituency] = useState("");
+  const allowedTabsForRole = (role: string | null) => {
+    switch (role) {
+      case "Presiding officer":
+        return ["add", "pending", "local", "view", "summary", "all"];
+      case "Pooling agents":
+        return ["pending", "local", "view", "summary", "all"];
+      case "Returning officer":
+        return ["pending", "local", "view", "summary", "all"];
+      case "District Commission Office":
+      case "District Election Commission Office":
+      case "EC Office HQ":
+        return ["pending", "local", "view", "summary", "all"];
+      case "Visitor":
+        return ["view", "summary", "all"];
+      case null:
+      default:
+        return ["pending", "view", "all", "summary"];
+    }
+  };
 
   const rpcProvider = useMemo(() => {
     if (!RPC_URL) return null;
@@ -121,7 +143,37 @@ function App() {
       window.ethereum.on?.("chainChanged", () => checkNetwork());
     }
     checkNetwork();
+
+    preloadMeta();
   }, []);
+
+  // helper to keep boothName consistent with meta
+  const setFormBoothFromMeta = (booth: string) => {
+    setBoothName((prev) => prev || booth);
+  };
+
+  const preloadMeta = async () => {
+    try {
+      const { data } = await supabase.auth.getSession();
+      const meta = data.session?.user.user_metadata || {};
+      if (meta.fullName) {
+        setOfficerName((prev) => prev || meta.fullName);
+      }
+      if (meta.booth) {
+        setBoothName((prev) => prev || meta.booth);
+        setFormBoothFromMeta(meta.booth);
+      }
+      if (meta.division) setFormDivision((prev) => prev || meta.division);
+      if (meta.district) setFormDistrict((prev) => prev || meta.district);
+      if (meta.constituency) setFormConstituency((prev) => prev || meta.constituency);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  useEffect(() => {
+    if (sessionEmail) preloadMeta();
+  }, [sessionEmail]);
 
   const checkNetwork = async () => {
     if (!window.ethereum) {
@@ -131,7 +183,7 @@ function App() {
     try {
       const provider = new BrowserProvider(window.ethereum);
       const net = await provider.getNetwork();
-      setNetworkOk(Number(net.chainId) === 84532);
+      setNetworkOk(Number(net.chainId) === 11155111);
     } catch {
       setNetworkOk(null);
     }
@@ -147,6 +199,10 @@ function App() {
       return;
     }
     if (authMode === "signup") {
+      if (userCategory === "Visitor") {
+        // Visitors are auto-approved and do not need admin review
+        setUserApproved(true);
+      }
       if (!userCategory) {
         setStatus("Select account category");
         return;
@@ -244,9 +300,69 @@ function App() {
     };
   }, []);
 
+
   const isAdmin = !!sessionEmail && ADMIN_EMAIL && sessionEmail.toLowerCase() === ADMIN_EMAIL.toLowerCase();
   const effectiveApproved = userApproved || isAdmin;
   const canWrite = !!sessionEmail && effectiveApproved && userCategory && WRITE_ROLES.has(userCategory);
+  const allowedTabs = isAdmin ? ["admin", "pending", "accountsPending", "accountsApproved", "parties", "all", "summary", "local", "view", "txlist"]
+    : allowedTabsForRole(userCategory);
+
+  useEffect(() => {
+    if (isAdmin) return;
+    if (!allowedTabs.includes(tab)) {
+      setTab(allowedTabs[0] as any);
+    }
+  }, [userCategory, isAdmin, tab]);
+
+  // simple filter for "View All Records" (placeholder data set)
+  useEffect(() => {
+    const filtered = allRecords.filter((r) => {
+      const divOk = !allDivision || r.division === allDivision;
+      const distOk = !allDistrict || r.district === allDistrict;
+      const consOk = !allConstituency || r.constituency === allConstituency;
+      const boothOk = !allBooth || r.booth === allBooth;
+      return divOk && distOk && consOk && boothOk;
+    });
+    setFilteredRecords(filtered);
+  }, [allDivision, allDistrict, allConstituency, allBooth, allRecords]);
+
+  const loadRecords = async () => {
+    setStatus("Loading records...");
+    try {
+      const base = PIN_BASE.replace(/\/pin$/, "");
+      const records = await fetchApproved({ baseUrl: base });
+      const mapped = records.map((r: any) => {
+        let payload: any = {};
+        try {
+          payload = JSON.parse(r.data || "{}");
+        } catch {
+          payload = {};
+        }
+        const parties = Array.isArray(payload.parties) ? payload.parties : [];
+        const totalVotes = parties.reduce((s: number, p: any) => s + (Number(p?.votes) || 0), 0);
+        return {
+          tx: r.tx_hash || r.tx || r.id || "",
+          executedAt: r.created_at ? new Date(r.created_at).toISOString() : "",
+          division: r.division || payload.division || "",
+          district: r.district || payload.district || "",
+          constituency: r.constituency || payload.constituency || "",
+          booth: r.booth || payload.booth || payload.boothName || "",
+          presidingName: payload.officerName || payload.presidingOfficer || "",
+          presidingPhone: payload.officerPhone || payload.presidingPhone || "",
+          agents: payload.agents || [],
+          totalVoters: payload.totalVoters || "",
+          totalVotes,
+          parties,
+          cid: r.cid,
+          data: r.data,
+        };
+      });
+      setAllRecords(mapped);
+      setStatus("Records loaded");
+    } catch (err: any) {
+      setStatus(err.message || "Failed to load records");
+    }
+  };
 
   const passwordStrong = (pw: string) =>
     pw.length >= 8 && /[a-z]/.test(pw) && /[A-Z]/.test(pw) && /\d/.test(pw);
@@ -338,10 +454,6 @@ function App() {
   };
 
   const handleUpload = async (file: File) => {
-    if (!canWrite) {
-      setStatus("You do not have write permission.");
-      return;
-    }
     if (file.size > 20 * 1024 * 1024) {
       setStatus("File too large (max 20MB)");
       return;
@@ -357,13 +469,6 @@ function App() {
         throw new Error(txt);
       }
       const data = await res.json();
-      const row: FileRow = {
-        name: file.name,
-        cid: data.cid,
-        size: file.size,
-        createdAt: new Date().toISOString(),
-      };
-      setFiles((prev) => [row, ...prev]);
       setCidInput(data.cid);
       setStatus(`Pinned to IPFS. CID: ${data.cid}`);
     } catch (err: any) {
@@ -395,6 +500,10 @@ function App() {
       !party3Votes.trim()
     ) {
       setStatus("Please fill required fields (1-6).");
+      return;
+    }
+    if (!formDivision.trim() || !formDistrict.trim() || !formConstituency.trim() || !boothName.trim()) {
+      setStatus("Division, district, constituency, and booth are required.");
       return;
     }
     const payload = buildPayload();
@@ -493,9 +602,18 @@ function App() {
     return {
       boothName: boothName.trim(),
       officerName: officerName.trim(),
+      division: formDivision.trim(),
+      district: formDistrict.trim(),
+      constituency: formConstituency.trim(),
       totalVoters: total,
       parties,
       timestamp: new Date().toISOString(),
+      presidingOfficer: {
+        name: officerName.trim(),
+        email: sessionEmail || "",
+      },
+      expectedAgents: Number(expectedAgents) || 0,
+      agentNames: [],
     };
   };
 
@@ -524,12 +642,6 @@ function App() {
       setVerified(null);
     }
   };
-
-  const filtered = files.filter(
-    (f) =>
-      f.name.toLowerCase().includes(search.toLowerCase()) ||
-      f.cid.toLowerCase().includes(search.toLowerCase())
-  );
 
   // ---- Auth-only landing ----
   if (!sessionEmail || (!effectiveApproved)) {
@@ -674,16 +786,22 @@ function App() {
 
   return (
     <div className="page">
-      <div className="layout" style={{ gridTemplateColumns: sidebarOpen ? "260px 1fr" : "1fr" }}>
+          <div className="layout" style={{ gridTemplateColumns: sidebarOpen ? "260px 1fr" : "1fr" }}>
         <aside className={`sidebar ${sidebarOpen ? "open" : "collapsed"}`}>
           <div className="sidebar-title">Workspace</div>
           <div className="sidebar-section">Nav</div>
-          <button className={`side-btn ${tab === "upload" ? "active" : ""}`} onClick={() => { setTab("upload"); setSidebarOpen(false);} }>Upload File</button>
-          {canWrite && <button className={`side-btn ${tab === "add" ? "active" : ""}`} onClick={() => { setTab("add"); setSidebarOpen(false);} }>Add Record</button>}
-          <button className={`side-btn ${tab === "pending" ? "active" : ""}`} onClick={() => { fetchPendingResults(); setTab("pending"); setSidebarOpen(false);} }>Pending</button>
-          <button className={`side-btn ${tab === "verify" ? "active" : ""}`} onClick={() => { setTab("verify"); setSidebarOpen(false);} }>Verify Record</button>
-          <button className={`side-btn ${tab === "view" ? "active" : ""}`} onClick={() => { setTab("view"); setSidebarOpen(false);} }>View by Tx</button>
-          {isAdmin && <button className={`side-btn ${tab === "admin" ? "active" : ""}`} onClick={() => { fetchPending(); setTab("admin"); setSidebarOpen(false);} }>Admin</button>}
+          {allowedTabs.includes("upload") && canWrite && <button className={`side-btn ${tab === "upload" ? "active" : ""}`} onClick={() => { setTab("upload"); setSidebarOpen(false);} }>Upload File</button>}
+          {allowedTabs.includes("add") && canWrite && <button className={`side-btn ${tab === "add" ? "active" : ""}`} onClick={() => { setTab("add"); setSidebarOpen(false);} }>Add Record</button>}
+          {allowedTabs.includes("pending") && <button className={`side-btn ${tab === "pending" ? "active" : ""}`} onClick={() => { fetchPendingResults(); setTab("pending"); setSidebarOpen(false);} }>Pending Records</button>}
+          {allowedTabs.includes("local") && <button className={`side-btn ${tab === "local" ? "active" : ""}`} onClick={() => { setTab("local"); setSidebarOpen(false);} }>View Local Records</button>}
+          {allowedTabs.includes("all") && <button className={`side-btn ${tab === "all" ? "active" : ""}`} onClick={() => { setTab("all"); setSidebarOpen(false);} }>View All Records</button>}
+          {allowedTabs.includes("summary") && <button className={`side-btn ${tab === "summary" ? "active" : ""}`} onClick={() => { setTab("summary"); setSidebarOpen(false);} }>Result Summary</button>}
+          {allowedTabs.includes("view") && <button className={`side-btn ${tab === "view" ? "active" : ""}`} onClick={() => { setTab("view"); setSidebarOpen(false);} }>View by Tx</button>}
+          {allowedTabs.includes("verify") && <button className={`side-btn ${tab === "verify" ? "active" : ""}`} onClick={() => { setTab("verify"); setSidebarOpen(false);} }>Verify Record</button>}
+          {isAdmin && allowedTabs.includes("accountsPending") && <button className={`side-btn ${tab === "accountsPending" ? "active" : ""}`} onClick={() => { fetchPending(); setTab("accountsPending"); setSidebarOpen(false);} }>Pending Account Requests</button>}
+          {isAdmin && allowedTabs.includes("accountsApproved") && <button className={`side-btn ${tab === "accountsApproved" ? "active" : ""}`} onClick={() => { setTab("accountsApproved"); setSidebarOpen(false);} }>Approved Accounts</button>}
+          {isAdmin && allowedTabs.includes("parties") && <button className={`side-btn ${tab === "parties" ? "active" : ""}`} onClick={() => { setTab("parties"); setSidebarOpen(false);} }>Add Political Parties</button>}
+          {isAdmin && allowedTabs.includes("txlist") && <button className={`side-btn ${tab === "txlist" ? "active" : ""}`} onClick={() => { setTab("txlist"); setSidebarOpen(false);} }>All Transactions</button>}
           <div className="sidebar-section">Account</div>
           {sessionEmail ? (
             <>
@@ -711,7 +829,7 @@ function App() {
               <div className="brand">Stop Vote Rigging</div>
               <div className="nav-spacer" />
               <div className="nav-icons">
-                <div className="icon-wrap" onClick={() => setUserMenuOpen((o) => !o)}>
+                <div className="icon-wrap" onClick={() => { setUserMenuOpen((o) => !o); setWalletMenuOpen(false); }}>
                   👤
                   {userMenuOpen && (
                     <div className="dropdown">
@@ -728,7 +846,7 @@ function App() {
                     </div>
                   )}
                 </div>
-                <div className="icon-wrap" onClick={() => setWalletMenuOpen((o) => !o)}>
+                <div className="icon-wrap" onClick={() => { setWalletMenuOpen((o) => !o); setUserMenuOpen(false); }}>
                   💼
                   {walletMenuOpen && (
                     <div className="dropdown">
@@ -737,8 +855,8 @@ function App() {
                         {account ? `Connected: ${account.slice(0, 6)}…${account.slice(-4)}` : "Connect Wallet"}
                       </button>
                       <p className="muted">Contract: {CONTRACT_ADDRESS ?? "set CONTRACT_ADDRESS"}</p>
-                      {networkOk === true && <p className="ok small">Network: Base Sepolia</p>}
-                      {networkOk === false && <p className="warn small">Wrong network: switch to Base Sepolia (84532)</p>}
+        {networkOk === true && <p className="ok small">Network: Ethereum Sepolia</p>}
+        {networkOk === false && <p className="warn small">Wrong network: switch to Ethereum Sepolia (chainId 11155111)</p>}
                       {networkOk === null && <p className="muted small">Network: unknown</p>}
                     </div>
                   )}
@@ -755,80 +873,6 @@ function App() {
               record id.
             </p>
           </header>
-
-          <section className="toolbar">
-            <div className="input-row">
-              <input
-                className="search"
-                placeholder="Search files and CIDs"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-              <button
-                className="add-btn"
-                disabled={!canWrite}
-                onClick={() => {
-                  fileInputRef.current?.click();
-                }}
-              >
-                + Add
-              </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                style={{ display: "none" }}
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) handleUpload(f);
-                }}
-              />
-            </div>
-          </section>
-
-          <section className="table-card">
-            <div className="table-header">
-              <div className="col name">Name</div>
-              <div className="col cid">CID</div>
-              <div className="col size">Size</div>
-              <div className="col date">Creation Date</div>
-              <div className="col actions">Actions</div>
-            </div>
-            <div className="table-body">
-              {filtered.map((f) => (
-                <div className="row" key={f.cid}>
-                  <div className="col name">{f.name}</div>
-                  <div className="col cid">
-                    <span className="mono">{f.cid.slice(0, 8)}...{f.cid.slice(-6)}</span>
-                    <button
-                      className="link-btn"
-                      onClick={() => navigator.clipboard.writeText(f.cid)}
-                    >
-                      Copy
-                    </button>
-                  </div>
-                  <div className="col size">{(f.size / 1024).toFixed(2)} KB</div>
-                  <div className="col date">{new Date(f.createdAt).toLocaleDateString()}</div>
-                  <div className="col actions">
-                    {canWrite ? (
-                      <button
-                        className="pill"
-                        onClick={() => {
-                          setCidInput(f.cid);
-                          setTab("add");
-                          setStatus(`CID prefilled from ${f.name}`);
-                        }}
-                      >
-                        Use CID
-                      </button>
-                    ) : (
-                      <span className="muted small">Read only</span>
-                    )}
-                  </div>
-                </div>
-              ))}
-              {filtered.length === 0 && <div className="empty">No files yet. Upload to get started.</div>}
-            </div>
-          </section>
 
           <section className="panel-area">
             {tab === "upload" && (
@@ -866,6 +910,18 @@ function App() {
               <div>
                 <label className="label">2) Name of the Polling Officer *</label>
                 <input value={officerName} onChange={(e) => setOfficerName(e.target.value)} />
+              </div>
+              <div>
+                <label className="label">Division *</label>
+                <input value={formDivision} onChange={(e) => setFormDivision(e.target.value)} placeholder="Auto-filled from your profile" />
+              </div>
+              <div>
+                <label className="label">District *</label>
+                <input value={formDistrict} onChange={(e) => setFormDistrict(e.target.value)} placeholder="Auto-filled from your profile" />
+              </div>
+              <div>
+                <label className="label">Constituency *</label>
+                <input value={formConstituency} onChange={(e) => setFormConstituency(e.target.value)} placeholder="Auto-filled from your profile" />
               </div>
               <div>
                 <label className="label">3) Total number of voters *</label>
@@ -912,6 +968,22 @@ function App() {
                 <input value={party5Votes} onChange={(e) => setParty5Votes(e.target.value)} />
               </div>
             </div>
+            <button
+              className="add-btn"
+              style={{ width: "100%", marginTop: "8px" }}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              Add Scanned Document/ Image
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              style={{ display: "none" }}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) handleUpload(f);
+              }}
+            />
             <label className="label">CID (from upload or paste) *</label>
             <input
               value={cidInput}
@@ -942,7 +1014,7 @@ function App() {
                     {lastTx && (
                       <p>
                         <strong>tx:</strong>{" "}
-                        <a href={`https://sepolia.basescan.org/tx/${lastTx}`} target="_blank" rel="noreferrer">
+                        <a href={`https://sepolia.etherscan.io/tx/${lastTx}`} target="_blank" rel="noreferrer">
                           {lastTx}
                         </a>
                       </p>
@@ -952,9 +1024,9 @@ function App() {
               </div>
             )}
 
-            {tab === "pending" && (
-              <div className="card single">
-                <h2>Pending results</h2>
+          {tab === "pending" && (
+            <div className="card single">
+              <h2>Pending results</h2>
                 <button className="btn" onClick={fetchPendingResults} disabled={pendingLoading}>
                   {pendingLoading ? "Loading..." : "Refresh"}
                 </button>
@@ -1071,6 +1143,163 @@ function App() {
               </div>
             )}
 
+            {tab === "local" && (
+              <div className="card single">
+                <h2>View Local Records</h2>
+                <p className="muted">Scoped to your assigned location. (Feature placeholder)</p>
+              </div>
+            )}
+
+            {tab === "all" && (
+              <div className="card single">
+                <h2>View All Records</h2>
+                <div className="filter-row">
+                  <select value={allDivision} onChange={(e) => { setAllDivision(e.target.value); setAllDistrict(""); setAllConstituency(""); setAllBooth(""); }}>
+                    <option value="">Any Division</option>
+                    {getDivisions().map((d) => (
+                      <option key={d.name} value={d.name}>{d.name}</option>
+                    ))}
+                  </select>
+                  <select value={allDistrict} onChange={(e) => { setAllDistrict(e.target.value); setAllConstituency(""); setAllBooth(""); }}>
+                    <option value="">Any District</option>
+                    {getDistricts(allDivision).map((d) => (
+                      <option key={d.name} value={d.name}>{d.name}</option>
+                    ))}
+                  </select>
+                  <select value={allConstituency} onChange={(e) => { setAllConstituency(e.target.value); setAllBooth(""); }}>
+                    <option value="">Any Constituency</option>
+                    {getConstituencies(allDivision, allDistrict).map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                  <select value={allBooth} onChange={(e) => setAllBooth(e.target.value)}>
+                    <option value="">Any Booth</option>
+                    {getBooths(allConstituency).map((b) => (
+                      <option key={b} value={b}>{b}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="filter-row" style={{ justifyContent: "flex-end", display: "flex", gap: "10px" }}>
+                  <button className="pill" onClick={loadRecords}>
+                    🔍 Search
+                  </button>
+                </div>
+                <div className="table-card">
+                  <div className="table-header">
+                    <div className="col name">Tx ID</div>
+                    <div className="col cid">Executed At</div>
+                    <div className="col size">Division</div>
+                    <div className="col date">District</div>
+                    <div className="col actions">Constituency / Booth</div>
+                  </div>
+                  <div className="table-body">
+                    {filteredRecords.length === 0 && <div className="empty">No results yet. (Connect to data source)</div>}
+                    {filteredRecords.map((r) => (
+                      <div className="row clickable" key={r.tx} onClick={() => setSelectedRecord(r)}>
+                        <div className="col name mono">{r.tx}</div>
+                        <div className="col cid">{r.executedAt}</div>
+                        <div className="col size">{r.division}</div>
+                        <div className="col date">{r.district}</div>
+                        <div className="col actions">{r.constituency} / {r.booth}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                {selectedRecord && (
+                  <div className="card">
+                    <h3>Record Detail</h3>
+                    <p><strong>Transaction ID:</strong> {selectedRecord.tx}</p>
+                    <p><strong>Executed At:</strong> {selectedRecord.executedAt}</p>
+                    <p><strong>Division:</strong> {selectedRecord.division}</p>
+                    <p><strong>District:</strong> {selectedRecord.district}</p>
+                    <p><strong>Constituency:</strong> {selectedRecord.constituency}</p>
+                    <p><strong>Polling Booth:</strong> {selectedRecord.booth}</p>
+                    <p><strong>Presiding Officer:</strong> {selectedRecord.presidingName} ({selectedRecord.presidingPhone})</p>
+                    <p><strong>Polling Agents:</strong> {selectedRecord.agents?.map((a: any) => `${a.name} (${a.phone})`).join(", ")}</p>
+                    <p><strong>Total Voters:</strong> {selectedRecord.totalVoters}</p>
+                    <p><strong>Total Votes Casted:</strong> {selectedRecord.totalVotes}</p>
+                    <p><strong>Parties:</strong></p>
+                    <ul>
+                      {selectedRecord.parties?.map((p: any) => (
+                        <li key={p.name}>{p.name}: {p.votes}</li>
+                      ))}
+                    </ul>
+                    {selectedRecord.cid && (
+                      <p>
+                        <strong>IPFS:</strong>{" "}
+                        <a href={`https://ipfs.io/ipfs/${selectedRecord.cid}`} target="_blank" rel="noreferrer">
+                          {selectedRecord.cid}
+                        </a>
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {tab === "summary" && (
+              <div className="card single">
+                <h2>Result Summary</h2>
+                <p className="muted">Aggregated summary view. (Feature placeholder)</p>
+              </div>
+            )}
+
+            {tab === "accountsPending" && isAdmin && (
+              <div className="card single">
+                <h2>Pending Account Requests</h2>
+                <p className="muted">Use Admin tab to approve/reject (already implemented there).</p>
+              </div>
+            )}
+
+            {tab === "accountsApproved" && isAdmin && (
+              <div className="card single">
+                <h2>Approved Accounts</h2>
+                <p className="muted">Use Admin search to view approved users.</p>
+              </div>
+            )}
+
+            {tab === "parties" && isAdmin && (
+              <div className="card single">
+                <h2>Add Political Parties (by Constituency)</h2>
+                <p className="muted">Placeholder for party management.</p>
+              </div>
+            )}
+
+            {tab === "txlist" && isAdmin && (
+              <div className="card single">
+                <h2>All Transactions</h2>
+              <p className="muted small">Fetched from Etherscan for contract address.</p>
+                <button className="btn" onClick={async () => {
+                  setStatus("Loading transaction IDs...");
+                  try {
+                    const base = PIN_BASE.replace(/\/pin$/, "");
+                    const res = await fetch(`${base.replace(/\/$/, "")}/txlist`);
+                    if (!res.ok) throw new Error(await res.text());
+                    const json = await res.json();
+                    const items = (json.items || []).map((tx: any) => ({ tx }));
+                    setFilteredRecords(items);
+                    setStatus(`Loaded ${items.length || 0} transactions`);
+                  } catch (err: any) {
+                    setStatus(err.message || "Failed to load tx list");
+                  }
+                }}>
+                  Refresh
+                </button>
+                <div className="table-card">
+                  <div className="table-header">
+                    <div className="col name">Tx ID</div>
+                  </div>
+                  <div className="table-body">
+                    {filteredRecords.length === 0 && <div className="empty">No transactions yet.</div>}
+                    {filteredRecords.map((r, idx) => (
+                      <div className="row" key={`${r.tx}-${idx}`}>
+                        <div className="col name mono">{r.tx}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
             {tab === "verify" && (
               <div className="card single">
                 <h2>Verify</h2>

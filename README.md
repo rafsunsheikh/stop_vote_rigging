@@ -17,7 +17,7 @@ Data is public and permanent; do not upload PII. Follow `AGENTS.md` guardrails. 
 
 Env (root):
 - `BASE_SEPOLIA_RPC_URL`, `PRIVATE_KEY`, `CONTRACT_ADDRESS`
-- `BASESCAN_API_KEY` (or `ETHERSCAN_API_KEY`)
+- `ETHERSCAN_API_KEY`
 - Pinata: `PINATA_JWT` (or `PINATA_API_KEY` + `PINATA_API_SECRET`)
 - `PIN_SERVER_PORT` (default 3001)
 - Supabase (server): `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ADMIN_EMAIL`
@@ -50,7 +50,7 @@ Root:
 BASE_SEPOLIA_RPC_URL=https://base-sepolia.g.alchemy.com/v2/<key>
 PRIVATE_KEY=<testnet_pk_without_0x>
 CONTRACT_ADDRESS=0x...
-BASESCAN_API_KEY=<key>
+ETHERSCAN_API_KEY=<key>
 PINATA_JWT=<jwt>
 PIN_SERVER_PORT=3001
 SUPABASE_URL=https://<project>.supabase.co
@@ -79,3 +79,61 @@ VITE_ADMIN_EMAIL=admin@example.com
 - Data is public and immutable; warn users.
 - Tests are required per `AGENTS.md`.
 - Keep UI/Server Supabase configs in the same project; admin email must match exactly.
+
+
+
+
+
+Here’s a concise migration checklist to move everything from **Base Sepolia (84532)** to **Ethereum Sepolia (11155111)**.
+
+---
+
+### 1) Contracts
+- In `hardhat.config.ts`, set the default deploy network to `sepolia` (or add/update the `sepolia` block with the new RPC and private key).
+- Fund your deployer wallet with Sepolia ETH.
+- `npm run deploy:sepolia` (or `npx hardhat run scripts/deploy.ts --network sepolia`).
+- Note the **new contract address** and **block number**.
+
+### 2) Explorer / API keys
+- Get an **Etherscan API key** (works for Sepolia).
+- Update pin server env:
+  - `CONTRACT_ADDRESS=<new address>`
+  - `ETHERSCAN_API_KEY`
+  - `ETHERSCAN_ENDPOINT` → `https://api-sepolia.etherscan.io/api`
+- Update UI env:
+  - `VITE_CONTRACT_ADDRESS=<new address>`
+  - `VITE_ETHERSCAN_API_KEY`
+  - `VITE_ETHERSCAN_ENDPOINT` → `https://api-sepolia.etherscan.io/api`
+
+### 3) RPC endpoints
+- Choose a Sepolia RPC (e.g., Alchemy/Infura/Ankr public):
+  - Pin server: `BASE_SEPOLIA_RPC_URL` (or `RPC_URL`) → point to Sepolia.
+  - UI: `VITE_BASE_SEPOLIA_RPC_URL` (or `VITE_RPC_URL`) → point to Sepolia.
+- Chain ID: 11155111 (hex `0xaa36a7`). Update any network checks in the UI.
+
+### 4) Frontend changes
+- In UI code, network guard should accept chainId 11155111.
+- Redeploy the UI (Vercel) with the new env vars.
+
+### 5) Pin server changes
+- Ensure `/api/records` and `/api/admin/txlist` now talk to the Sepolia RPC and Etherscan endpoint.
+- Redeploy the pin server (Render) with the updated env vars.
+
+### 6) Pending workflow & DB
+- Supabase tables remain the same. No schema change needed.
+- Optionally reset any cached “last tx” or status messages in the UI after redeploy.
+
+### 7) Wallets & faucets
+- Switch MetaMask to **Sepolia**.
+- Top up with Sepolia ETH via a faucet for testing.
+
+### 8) Verify contract
+- `npx hardhat verify --network sepolia <new_address> "<constructor args if any>"` using your Etherscan key.
+
+### 9) Smoke tests
+- Add a record on Sepolia, verify it, and confirm:
+  - UI shows the new tx in “View All Records”.
+  - Etherscan shows decoded input or event logs.
+  - Pending/finalize flow still works.
+
+After these steps, the entire stack will run on Ethereum Sepolia instead of Base Sepolia.

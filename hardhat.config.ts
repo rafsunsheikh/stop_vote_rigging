@@ -12,12 +12,13 @@ const {
   ARBITRUM_SEPOLIA_RPC_URL,
   POLYGON_AMOY_RPC_URL,
   PRIVATE_KEY,
-  BASESCAN_API_KEY,
+  ETHERSCAN_API_KEY,
 } = process.env;
 
 const accounts = PRIVATE_KEY ? [PRIVATE_KEY] : [];
 
 const config: HardhatUserConfig = {
+  defaultNetwork: "sepolia",
   solidity: {
     version: "0.8.24",
     settings: {
@@ -54,7 +55,7 @@ const config: HardhatUserConfig = {
     target: "ethers-v6",
   },
   etherscan: {
-    apiKey: process.env.ETHERSCAN_API_KEY || "",
+    apiKey: ETHERSCAN_API_KEY || "",
     customChains: [
       {
         network: "base-sepolia",

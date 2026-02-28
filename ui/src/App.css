@@ -235,7 +235,7 @@ h1 {
   color: #0b1020;
   border: none;
   border-radius: 12px;
-  padding: 12px 16px;
+  padding: 10px 14px;
   font-weight: 700;
   cursor: pointer;
 }
@@ -265,6 +265,8 @@ h1 {
 .table-body .row:nth-child(odd) {
   background: rgba(255, 255, 255, 0.02);
 }
+
+.row.clickable { cursor: pointer; }
 
 .col {
   display: flex;
@@ -399,6 +401,13 @@ textarea {
   border-radius: 10px;
   background: rgba(0, 0, 0, 0.2);
   word-break: break-all;
+}
+
+.filter-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+  margin: 8px 0;
 }
 
 .ok {

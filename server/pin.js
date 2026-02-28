@@ -4,6 +4,7 @@ const FormData = require("form-data");
 const fetch = require("node-fetch");
 const cors = require("cors");
 const fs = require("fs");
+const { Interface } = require("ethers");
 require("dotenv").config();
 
 const upload = multer();
@@ -20,6 +21,11 @@ app.use(express.json());
 const PINATA_FILE_ENDPOINT = "https://api.pinata.cloud/pinning/pinFileToIPFS";
 const PINATA_JSON_ENDPOINT = "https://api.pinata.cloud/pinning/pinJSONToIPFS";
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL;
+const CONTRACT_ADDRESS = process.env.CONTRACT_ADDRESS;
+const ETHERSCAN_API_KEY = process.env.ETHERSCAN_API_KEY;
+const ETHERSCAN_ENDPOINT = process.env.ETHERSCAN_ENDPOINT || "https://api-sepolia.etherscan.io/api";
+// Primary RPC (Sepolia). Fallback to BASE_SEPOLIA_RPC_URL only if provided.
+const RPC_URL = process.env.SEPOLIA_RPC_URL || process.env.RPC_URL || process.env.BASE_SEPOLIA_RPC_URL;
 const allowedRoles = [
   "Pooling agents",
   "Presiding officer",
@@ -237,6 +243,7 @@ app.get("/api/search/users", async (req, res) => {
 
 // ---------- Pending results workflow ----------
 const PENDING_TABLE = "pending_results";
+const APPROVED_TABLE = "approved_results";
 
 app.post("/api/pending", async (req, res) => {
   const user = await requireUser(req, res);
@@ -247,6 +254,12 @@ app.post("/api/pending", async (req, res) => {
   if (!data || !cid || !expectedAgents) return res.status(400).json({ error: "data, cid, expectedAgents required" });
   const expected = Number(expectedAgents);
   if (!Number.isFinite(expected) || expected <= 0) return res.status(400).json({ error: "expectedAgents must be >0" });
+  let parsed = {};
+  try {
+    parsed = JSON.parse(data);
+  } catch {
+    parsed = {};
+  }
   try {
     const db = await getSupabaseDb();
     const { data: inserted, error } = await db
@@ -256,10 +269,10 @@ app.post("/api/pending", async (req, res) => {
         cid,
         presiding_email: user.email,
         expected_agents: expected,
-        division: meta.division || null,
-        district: meta.district || null,
-        constituency: meta.constituency || null,
-        booth: meta.booth || null,
+        division: meta.division || parsed.division || null,
+        district: meta.district || parsed.district || null,
+        constituency: meta.constituency || parsed.constituency || null,
+        booth: meta.booth || parsed.booth || parsed.boothName || null,
         status: "pending",
       })
       .select()
@@ -344,9 +357,193 @@ app.post("/api/pending/finalize", async (req, res) => {
       .select()
       .single();
     if (err2) throw err2;
+    // insert into approved_results
+    await db.from(APPROVED_TABLE).insert({
+      data: row.data,
+      cid: row.cid,
+      presiding_email: row.presiding_email,
+      expected_agents: row.expected_agents,
+      signed_agents: row.signed_agents || [],
+      division: row.division || null,
+      district: row.district || null,
+      constituency: row.constituency || null,
+      booth: row.booth || null,
+      tx_hash: txHash,
+      status: "approved",
+    });
     return res.json({ ok: true, row: updated });
   } catch (err) {
     return res.status(500).json({ error: err.message || "finalize failed" });
+  }
+});
+
+// -------- Records from Etherscan / RPC --------
+const recordIface = new Interface([
+  "event RecordStored(uint256 id,string data,string cid,address signer,uint64 createdAt)",
+  "function storeRecord(string data,string cid)",
+]);
+
+function decodeData(dataStr) {
+  let parsedData = {};
+  try { parsedData = JSON.parse(dataStr); } catch (_) {}
+  const div = parsedData.division || "";
+  const dist = parsedData.district || "";
+  const cons = parsedData.constituency || "";
+  const boothVal = parsedData.boothName || parsedData.booth || "";
+  const totalVoters = parsedData.totalVoters || "";
+  const parties = parsedData.parties || [];
+  const totalVotes = Array.isArray(parties) ? parties.reduce((s, p) => s + (p.votes || 0), 0) : "";
+  const presidingName = parsedData.officerName || parsedData.presidingOfficer || "";
+  const presidingPhone = parsedData.officerPhone || parsedData.presidingPhone || "";
+  const agents = parsedData.agents || [];
+  return { parsedData, div, dist, cons, boothVal, totalVoters, totalVotes, presidingName, presidingPhone, agents };
+}
+
+async function fetchLogs() {
+  if (!RPC_URL) return [];
+  const body = {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "eth_getLogs",
+    params: [
+      {
+        fromBlock: "0x0",
+        toBlock: "latest",
+        address: CONTRACT_ADDRESS,
+        topics: [recordIface.getEvent("RecordStored").topicHash],
+      },
+    ],
+  };
+  const r = await fetch(RPC_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) throw new Error(await r.text());
+  const j = await r.json();
+  const logs = Array.isArray(j.result) ? j.result : [];
+  return logs.map((lg) => {
+    try {
+      const parsed = recordIface.parseLog({ data: lg.data, topics: lg.topics });
+      const dataStr = parsed.args.data;
+      const decoded = decodeData(dataStr);
+      const time = lg.blockNumber ? new Date(parseInt(lg.timeStamp || lg.blockNumber, 16) * 1000).toISOString() : new Date().toISOString();
+      return {
+        tx: lg.transactionHash,
+        executedAt: time,
+        division: decoded.div,
+        district: decoded.dist,
+        constituency: decoded.cons,
+        booth: decoded.boothVal,
+        totalVoters: decoded.totalVoters,
+        totalVotes: decoded.totalVotes,
+        data: dataStr,
+        cid: parsed.args.cid,
+        signer: parsed.args.signer,
+      };
+    } catch (err) {
+      return null;
+    }
+  }).filter(Boolean);
+}
+
+async function fetchTxListExplorer() {
+  const url = `${ETHERSCAN_ENDPOINT}?module=account&action=txlist&address=${CONTRACT_ADDRESS}&sort=desc&apikey=${ETHERSCAN_API_KEY}`;
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(await r.text());
+  const j = await r.json();
+  if (j.status !== "1") return [];
+  const txs = Array.isArray(j.result) ? j.result : [];
+  const selector = recordIface.getFunction("storeRecord").selector;
+  return txs.map((tx) => {
+    try {
+      if (!tx.input || !tx.input.startsWith(selector)) return null;
+      const decoded = recordIface.decodeFunctionData("storeRecord", tx.input);
+      const dataStr = decoded[0];
+      const cid = decoded[1];
+      const d = decodeData(dataStr);
+      const time = tx.timeStamp ? new Date(Number(tx.timeStamp) * 1000).toISOString() : new Date().toISOString();
+      return {
+        tx: tx.hash || tx.transactionHash || tx.hash,
+        executedAt: time,
+        division: d.div,
+        district: d.dist,
+        constituency: d.cons,
+        booth: d.boothVal,
+        totalVoters: d.totalVoters,
+        totalVotes: d.totalVotes,
+        data: dataStr,
+        cid,
+        signer: tx.from,
+      };
+    } catch {
+      return null;
+    }
+  }).filter(Boolean);
+}
+
+async function fetchTxList() {
+  // Merge RPC logs (if any) with explorer txlist decoded inputs, dedupe by tx hash.
+  const [logs, explorer] = await Promise.all([
+    fetchLogs().catch(() => []),
+    fetchTxListExplorer().catch(() => []),
+  ]);
+  const byTx = new Map();
+  [...logs, ...explorer].forEach((r) => {
+    if (!r || !r.tx) return;
+    if (!byTx.has(r.tx)) byTx.set(r.tx, r);
+  });
+  return [...byTx.values()];
+}
+
+app.get("/api/admin/txlist", async (req, res) => {
+  const me = await requireAdmin(req, res);
+  if (!me || me.error) return;
+  try {
+    const list = await fetchTxList();
+    return res.json({ items: list.map((r) => r.tx) });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || "failed to fetch txlist" });
+  }
+});
+
+// Public tx list (no auth) for frontend display
+app.get("/api/txlist", async (_req, res) => {
+  try {
+    const list = await fetchTxList();
+    return res.json({ items: list.map((r) => r.tx) });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || "failed to fetch txlist" });
+  }
+});
+
+// Approved results (from Supabase) for UI "View All Records"
+app.get("/api/approved", async (_req, res) => {
+  try {
+    const db = await getSupabaseDb();
+    const { data, error } = await db.from(APPROVED_TABLE).select("*").order("created_at", { ascending: false });
+    if (error) throw error;
+    return res.json({ items: data || [] });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || "failed to fetch approved results" });
+  }
+});
+
+app.get("/api/records", async (req, res) => {
+  if (!CONTRACT_ADDRESS || !ETHERSCAN_API_KEY) return res.status(500).json({ error: "Explorer API key or contract missing" });
+  const { division, district, constituency, booth } = req.query;
+  try {
+    const mapped = await fetchTxList();
+    const filtered = mapped.filter((r) => {
+      const divOk = !division || r.division === division;
+      const distOk = !district || r.district === district;
+      const consOk = !constituency || r.constituency === constituency;
+      const boothOk = !booth || r.booth === booth;
+      return divOk && distOk && consOk && boothOk;
+    });
+    return res.json({ items: filtered });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || "Failed to load records" });
   }
 });
 
