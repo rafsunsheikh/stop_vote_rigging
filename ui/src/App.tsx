@@ -976,12 +976,11 @@ const [assignedPartyNames, setAssignedPartyNames] = useState<string[]>([]);
   if (!sessionEmail || (!effectiveApproved)) {
     return (
       <div className="page auth-only">
-        <div className="auth-center card">
-          <h1>IntegriVote — Login / Signup</h1>
-          <p className="muted">A Multi-Signature Blockchain Framework for Mitigating Post-Vote Rigging in Paper-Based Electoral Systems.</p>
-          <p className="muted">Access is gated by admin approval. Choose your category and sign up.</p>
-          <div className="auth-toggle">
-            <button className={`pill ${authMode === "signup" ? "active" : ""}`} onClick={() => setAuthMode("signup")}>
+        <div className="auth-layout">
+          <div className="auth-center card">
+            <h1>{authMode === "signup" ? "Sign Up" : "Login"}</h1>
+            <div className="auth-toggle">
+              <button className={`pill ${authMode === "signup" ? "active" : ""}`} onClick={() => setAuthMode("signup")}>
               Sign Up
             </button>
             <button className={`pill ${authMode === "signin" ? "active" : ""}`} onClick={() => setAuthMode("signin")}>
@@ -1109,6 +1108,20 @@ const [assignedPartyNames, setAssignedPartyNames] = useState<string[]>([]);
           <p className="status-line">
             Status: {status} {effectiveApproved ? "" : "(waiting for approval)"}
           </p>
+          </div>
+
+          <div className="auth-hero">
+            <div className="hero-kicker">
+              <h3 className="hero-kicker-title">IntegriVote</h3>
+              <p className="hero-kicker-sub">
+                A Multi-Signature Blockchain Framework for Mitigating Post-Vote Rigging in Paper-Based Electoral Systems
+              </p>
+            </div>
+            <h2 className="hero-title">ELECTORAL INTEGRITY. SECURED</h2>
+            <p className="hero-sub">
+              Decentralized Multi-Signature Verification for Paper-Based Voting. Eliminating Post-Count Manipulation Through Blockchain Transparency.
+            </p>
+          </div>
         </div>
       </div>
     );
