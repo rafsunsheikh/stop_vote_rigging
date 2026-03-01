@@ -1144,6 +1144,9 @@ const [assignedPartyNames, setAssignedPartyNames] = useState<string[]>([]);
           {isAdmin && allowedTabs.includes("accountsPending") && <button className={`side-btn ${tab === "accountsPending" ? "active" : ""}`} onClick={() => { fetchPending(); setTab("accountsPending"); setSidebarOpen(false);} }>Pending Account Requests</button>}
           {isAdmin && allowedTabs.includes("accountsApproved") && <button className={`side-btn ${tab === "accountsApproved" ? "active" : ""}`} onClick={() => { fetchApprovedAccounts(); setTab("accountsApproved"); setSidebarOpen(false);} }>Approved Accounts</button>}
           {isAdmin && allowedTabs.includes("parties") && <button className={`side-btn ${tab === "parties" ? "active" : ""}`} onClick={() => { setTab("parties"); setSidebarOpen(false);} }>Add Political Parties</button>}
+          <a className="side-btn" href="https://wry-artichoke-f03.notion.site/316187047c39804ab44dc668ea74652d?v=316187047c3980088a66000cd6260d96&pvs=73" target="_blank" rel="noreferrer">
+            Wiki
+          </a>
           {/* All Transactions option intentionally removed for admin */}
           <div className="sidebar-section">Account</div>
           {sessionEmail ? (
