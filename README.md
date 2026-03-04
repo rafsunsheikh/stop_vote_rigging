@@ -14,7 +14,7 @@ Plain‑English guide for product owners, testers, and new engineers. Data is **
 - **Pin server:** Express (server/pin.js) on Render — uploads to Pinata, talks to Supabase, exposes `/api` (pending/approved/txlist/admin).
 - **Supabase:** Auth + tables `pending_results`, `approved_results`, `political_parties`, `constituency_parties`.
 
-## Roles (what each can do)
+### Roles (what each can do)
 - **Presiding officer:** Submit results (pending), finalize after enough agent signatures.
 - **Pooling agent:** Sign pending results for their booth.
 - **Returning officer:** View/local scope at constituency.
