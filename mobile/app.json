@@ -1,0 +1,29 @@
+{
+  "expo": {
+    "name": "IntegriVote Mobile",
+    "slug": "inteprivote-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "inteprivote",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.mdrafsunsheikh.inteprivote",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "plugins": [
+      "expo-router"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "45543aa0-3ef8-4989-9a76-0237428d9957"
+      }
+    }
+  }
+}
