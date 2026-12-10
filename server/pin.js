@@ -68,16 +68,24 @@ async function getSupabaseDb() {
 async function requireAdmin(req, res) {
   try {
     const token = (req.headers.authorization || "").replace(/Bearer\s+/i, "").trim();
-    if (!token) return res.status(401).json({ error: "Missing bearer token" });
+    if (!token) {
+      res.status(401).json({ error: "Missing bearer token" });
+      return null;
+    }
     const adminClient = await getSupabaseAdmin();
     const { data, error } = await adminClient.auth.getUser(token);
-    if (error || !data?.user) return res.status(401).json({ error: "Invalid token" });
+    if (error || !data?.user) {
+      res.status(401).json({ error: "Invalid token" });
+      return null;
+    }
     if (!ADMIN_EMAIL || data.user.email.toLowerCase() !== ADMIN_EMAIL.toLowerCase()) {
-      return res.status(403).json({ error: "Forbidden" });
+      res.status(403).json({ error: "Forbidden" });
+      return null;
     }
     return data.user;
   } catch (err) {
-    return res.status(500).json({ error: err.message || "admin check failed" });
+    res.status(500).json({ error: err.message || "admin check failed" });
+    return null;
   }
 }
 
@@ -174,13 +182,20 @@ app.get("/api/admin/users", async (req, res) => {
 async function requireUser(req, res) {
   try {
     const token = (req.headers.authorization || "").replace(/Bearer\s+/i, "").trim();
-    if (!token) return res.status(401).json({ error: "Missing bearer token" });
+    if (!token) {
+      res.status(401).json({ error: "Missing bearer token" });
+      return null;
+    }
     const adminClient = await getSupabaseAdmin();
     const { data, error } = await adminClient.auth.getUser(token);
-    if (error || !data?.user) return res.status(401).json({ error: "Invalid token" });
+    if (error || !data?.user) {
+      res.status(401).json({ error: "Invalid token" });
+      return null;
+    }
     return data.user;
   } catch (err) {
-    return res.status(500).json({ error: err.message || "user check failed" });
+    res.status(500).json({ error: err.message || "user check failed" });
+    return null;
   }
 }
 

@@ -18,7 +18,7 @@ const {
 const accounts = PRIVATE_KEY ? [PRIVATE_KEY] : [];
 
 const config: HardhatUserConfig = {
-  defaultNetwork: "sepolia",
+  defaultNetwork: "hardhat",
   solidity: {
     version: "0.8.24",
     settings: {

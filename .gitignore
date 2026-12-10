@@ -1,12 +1,30 @@
-node_modules
-artifacts
-cache
-coverage
+# dependencies and build output
+node_modules/
+dist/
+artifacts/
+cache/
+coverage/
+coverage.json
+deployments/
+typechain-types/
+.expo/
+
+# test output
+playwright-report/
+test-results/
+
+# secrets: only the *.example templates are tracked
 .env
-deployments
-typechain-types
-playwright-report
-test-results
-dist
+.env.*
+!.env.example
+mobile/.env
+ui/.env
+
+# macOS and editor clutter
 .DS_Store
+._*
 *.log
+xcuserdata/
+
+# local screenshots taken while checking the project page
+docs/_check/

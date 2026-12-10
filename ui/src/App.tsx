@@ -1239,7 +1239,7 @@ const [assignedPartyNames, setAssignedPartyNames] = useState<string[]>([]);
               <div className="card single">
                 <h2>Upload to Pinata</h2>
                 <p className="muted">
-                  Upload a file to Pinata/IPFS. Weâ€™ll return a CID and pre-fill it on the Add page.
+                  Upload a file to Pinata/IPFS. We'll return a CID and pre-fill it on the Add page.
                 </p>
                 <div className="upload-row">
                   <input
@@ -1408,7 +1408,7 @@ const [assignedPartyNames, setAssignedPartyNames] = useState<string[]>([]);
                     <div key={p.id} className="row pending-row">
                       <div className="col">
                         <p><strong>Booth:</strong> {p.booth}</p>
-                        <p className="muted small">{[p.division, p.district, p.constituency].filter(Boolean).join(" â€º ")}</p>
+                        <p className="muted small">{[p.division, p.district, p.constituency].filter(Boolean).join(" › ")}</p>
                         <p><strong>CID:</strong> {p.cid}</p>
                         <p><strong>Progress:</strong> {signed}/{expected} signatures</p>
                         {p.tx_hash && (
@@ -2213,7 +2213,7 @@ const [assignedPartyNames, setAssignedPartyNames] = useState<string[]>([]);
 
             {tab === "admin" && isAdmin && (
               <div className="card single">
-                <h2>Admin â€” Pending approvals</h2>
+                <h2>Admin: Pending approvals</h2>
                 <button className="btn" onClick={fetchPending} disabled={adminLoading}>
                   {adminLoading ? "Loading..." : "Refresh"}
                 </button>
@@ -2225,7 +2225,7 @@ const [assignedPartyNames, setAssignedPartyNames] = useState<string[]>([]);
                   <p className="muted small">{u.category}</p>
                   <p className="muted small">{u.fullName || ""} {u.phone ? `Â· ${u.phone}` : ""}</p>
                   <p className="muted small">
-                    {[u.division, u.district, u.constituency, u.booth].filter(Boolean).join(" â€º ")}
+                    {[u.division, u.district, u.constituency, u.booth].filter(Boolean).join(" › ")}
                   </p>
                 </div>
                 <div className="actions">
