@@ -104,6 +104,13 @@ This is a prototype built to learn. Before anyone relied on it, these would need
 - The pin server's sign-in checks used to keep running a request after refusing it. A request with no token got a 401 reply, but the route still ran with the server's full Supabase key and then crashed the server. For admin routes, that meant an approve or delete could still run. The checks now stop the request; `__tests__/pin-server-auth.test.ts` covers this.
 - `hardhat.config.ts` now defaults to the local Hardhat network instead of Sepolia, so a plain `npx hardhat test` never reaches a public network.
 
+## History of this repository
+
+- **The original repository** was started on 14 February 2026 as a private repository. It holds 37 commits up to 6 March 2026, on four branches (`main`, `mobile_app`, `new_features` and `updated_ui`), and nine merged pull requests.
+- **The pin server** first lived in a separate repository (`ipfs_pin_server`). Its code is in `server/` here, with the sign in fix described above.
+- **What changed on 10 December 2026.** The original was renamed and kept private, and this public repository was made from a cleaned copy of its history. All 37 commits keep their original dates and messages. The cleaning changed the commit email addresses to GitHub's private address, replaced a personal email with `admin@example.com` and the server address with a placeholder, and removed macOS `._` files and the generated `mobile/ios` folder. One new commit on top adds the sign in fix, the test, the licence, this README and the project page.
+- **Not carried over:** the old pull request pages. Their changes are in the history.
+
 ## Licence
 
 MIT, see [LICENSE](LICENSE). The libraries it uses (Hardhat, ethers, React, Vite, Express, Supabase JS, Expo and others) keep their own licences, which are all permissive (mostly MIT). The project page uses Noto Sans and Caveat under the SIL Open Font License; the licence files are in `docs/assets/fonts/`.
